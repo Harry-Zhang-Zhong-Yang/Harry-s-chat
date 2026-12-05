@@ -686,21 +686,30 @@
 <script src="agario.js" defer></script>
 <script src="gamehub.js" defer></script>
 <script src="drive.js" defer></script>
+<script src="archive.js" defer></script>
 
-<!-- ==================== 我的云盘（3.7.50 新增） ==================== -->
+<!-- ==================== 我的云盘（3.7.50 新增，3.7.52 加消息存档） ==================== -->
 <div id="drive-page">
     <div class="gsp-header">
         <button class="gsp-back" onclick="window.closeDrive()" aria-label="返回">‹</button>
         <span class="gsp-title">☁️ 我的云盘</span>
         <div class="drive-head-actions">
-            <button class="drive-head-btn" onclick="window.driveBackupChats()" title="把聊天记录导出成 JSON 存进云盘">📦 备份聊天记录</button>
-            <button class="drive-head-btn" onclick="window.driveLoad()" title="刷新列表">🔄</button>
+            <button class="drive-head-btn" onclick="window.driveRefreshCurrent()" title="刷新当前页">🔄</button>
         </div>
     </div>
+
+    <!-- 云盘内两个分区：文件 / 消息存档 -->
+    <div class="drive-tabs">
+        <button class="drive-tab active" id="drive-tab-btn-files" onclick="window.driveSwitchTab('files')">📁 文件</button>
+        <button class="drive-tab" id="drive-tab-btn-chats" onclick="window.driveSwitchTab('chats')">💬 消息存档</button>
+    </div>
+
+    <!-- 分区一：文件 -->
+    <div class="drive-pane" id="drive-pane-files">
     <div class="drive-body">
         <div class="drive-hero">
             <div class="drive-hero-title">☁️ 个人云盘</div>
-            <div class="drive-hero-sub">照片 · 录音 · 文档 · 聊天记录备份，都放这里。只有你自己能看到。</div>
+            <div class="drive-hero-sub">照片 · 录音 · 文档，都放这里。只有你自己能看到。</div>
         </div>
 
         <div class="drive-quota" id="drive-quota"></div>
@@ -726,6 +735,29 @@
         </div>
 
         <div class="drive-list grid" id="drive-list"></div>
+    </div>
+    </div>
+
+    <!-- 分区二：消息存档（微信 PC 式：左房间列表 + 右消息气泡） -->
+    <div class="drive-pane" id="drive-pane-chats" style="display:none;">
+        <div class="arc-wrap">
+            <aside class="arc-sidebar">
+                <div class="arc-sidebar-head">
+                    <b>群聊存档</b>
+                    <button onclick="window.arcLoad()" title="刷新">🔄</button>
+                </div>
+                <input type="text" id="arc-room-search" class="arc-room-search" placeholder="搜索房间" autocomplete="off" oninput="window.arcFilterRooms(this.value)">
+                <div class="arc-room-list" id="arc-room-list"></div>
+            </aside>
+            <main class="arc-main">
+                <div class="arc-main-head" id="arc-main-head">
+                    <span>选择一个群聊查看历史消息</span>
+                </div>
+                <div class="arc-messages" id="arc-messages">
+                    <div class="arc-empty">← 从左侧选择一个群聊</div>
+                </div>
+            </main>
+        </div>
     </div>
 </div>
 <input type="file" id="drive-file-input" multiple style="display:none;" onchange="window.driveOnFiles(this)">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'harrys-chat-v126';
+const CACHE_NAME = 'harrys-chat-v127';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
@@ -9,7 +9,8 @@ const STATIC_ASSETS = [
     '/game.js',
     '/agario.js',
     '/gamehub.js',
-    '/drive.js'
+    '/drive.js',
+    '/archive.js'
 ];
 
 async function generateAndCacheIcon(size) {

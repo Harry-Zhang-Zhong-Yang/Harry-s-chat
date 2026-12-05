@@ -3,20 +3,16 @@
         --safe-bottom: env(safe-area-inset-bottom, 0px);
         --toast-shadow: 0 18px 42px rgba(16, 24, 40, 0.18);
       }
-      /* 3.7.34：华文新魏只作用于中文汉字/中文标点，英文、数字、引号、反引号继续用系统正文字体。
-         之前整段套用新魏，它的 ASCII 引号字形看起来就是“反着的”，这才是引号问题的根因。 */
-      @font-face {
-        font-family: "XinweiCJK";
-        src: local("华文新魏"), local("STXinwei");
-        unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
-      }
+      /* 3.7.52：去掉华文新魏（XinweiCJK）书法体，全站改用正经的系统无衬线字体。
+         之前 @font-face 把中文映射成“华文新魏”，截图里那种毛笔字就是它；现在统一用
+         微软雅黑 / 苹方 / 思源黑体，观感端正、可读性好，且不依赖任何外部字体下载。 */
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
         min-height: 100%;
         background: var(--bg, #f5f5f5);
         color: var(--text-main, #18181b);
-        font-family: "XinweiCJK", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", "Hiragino Sans GB", sans-serif;
         -webkit-tap-highlight-color: transparent;
       }
       body { overscroll-behavior-y: contain; }
@@ -252,7 +248,7 @@
             --panel-soft: #f7f5f2;
             --radius-other: 4px 16px 16px 16px;
             --radius-self: 16px 4px 16px 16px;
-            --font-display: "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+            --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
             --scrollbar: rgba(0,0,0,0.18);
             --ava-g1: #8a7f6d;
             --ava-g2: #6e6455;
@@ -325,7 +321,7 @@
             text-size-adjust: 100%;
         }
         body { 
-            font-family: "XinweiCJK", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
             background: var(--app-bg);
             color: var(--text-main);
             height: 100vh; height: 100dvh; width: 100vw;
@@ -1656,7 +1652,7 @@
             display: flex;
             flex-direction: column;
             color: var(--text-main);
-            font-family: "XinweiCJK", -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
             -webkit-overflow-scrolling: touch;
             padding-top: env(safe-area-inset-top, 0px);
             padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -2237,21 +2233,56 @@
 
 /* 主页：桌面端不再是一条 430px 的手机窄条 */
 @media (min-width: 900px) {
-    #login-area.show-room-view { align-items:center; padding:24px; }
+    /* 3.7.52：桌面端"登录后选房间"页改成全宽微信 PC 式布局，
+       不再是居中的手机放大卡片。左侧房间列表全高，右侧留白引导。 */
+    #login-area.show-room-view { align-items:stretch; padding:0; }
     #login-area.show-room-view #mobile-room-view {
-        max-width: 760px;
-        height: min(760px, 100%);
-        border-radius: 26px;
-        overflow: hidden;
-        background: var(--surface);
-        border: 1px solid var(--surface-border);
-        box-shadow: 0 26px 70px rgba(70,80,160,0.16), inset 0 1px 0 rgba(255,255,255,0.55);
-        backdrop-filter: blur(30px) saturate(1.4);
-        -webkit-backdrop-filter: blur(30px) saturate(1.4);
+        max-width: none;
+        width: 100%;
+        height: 100%;
+        border-radius: 0;
+        border: 0;
+        box-shadow: none;
+        background: linear-gradient(135deg, var(--bg, #eef1f8) 0%, var(--panel-soft, #f6f7fb) 100%);
     }
-    #login-area.show-room-view .mrv-topbar { padding: 18px 22px 12px; }
-    #login-area.show-room-view .mrv-list { padding: 0 16px 16px; }
-    #login-area.show-room-view .mrv-tabbar { border-radius: 0 0 26px 26px; }
+    #login-area.show-room-view .mrv-body {
+        flex-direction: row;
+        max-width: 1240px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 0;
+        gap: 0;
+    }
+    #login-area.show-room-view #mrv-page-msgs {
+        flex: 0 0 360px;
+        max-width: 360px;
+        border-right: 1px solid var(--line);
+        background: var(--surface-solid);
+    }
+    #login-area.show-room-view #mrv-page-msgs::after {
+        /* 右侧引导区：用伪元素展示品牌提示，避免改 HTML */
+        content: none;
+    }
+    #login-area.show-room-view .mrv-topbar { padding: 24px 22px 16px; }
+    #login-area.show-room-view .mrv-topbar b { font-size: 22px; }
+    #login-area.show-room-view .mrv-list { padding: 8px 14px 20px; }
+    #login-area.show-room-view .mrv-tabbar { display:none; }
+    /* 桌面端：消息页右侧显示一个欢迎引导（绝对定位到列表右侧的留白区） */
+    #login-area.show-room-view #mobile-room-view { position: relative; }
+    #login-area.show-room-view #mobile-room-view::before {
+        content: '💬  Harry 的聊天室\A \A 从左侧选择房间开始聊天，或点「＋」加入新房间';
+        white-space: pre;
+        position: absolute;
+        left: calc(50% + 180px);
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: min(420px, 40vw);
+        text-align: center;
+        font-size: 17px;
+        line-height: 2;
+        color: var(--muted);
+        pointer-events: none;
+    }
 }
 :root[data-theme="a"] .mrv-item:hover,
 :root[data-theme="a"] .sidebar-room-item:hover {
@@ -2719,5 +2750,66 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
 
 @media (prefers-reduced-motion: reduce) {
   .drive-hero::after, .drive-quota-fill::after, .drive-drop-icon, .drive-list.grid .drive-card { animation:none !important; }
+}
+
+/* ============================================================
+   3.7.52 云盘分区 tab + 消息存档（微信 PC 式）
+   ============================================================ */
+.drive-tabs { display:flex; gap:6px; padding:0 16px 10px; max-width:1080px; margin:0 auto; }
+.drive-tab { flex:0 0 auto; min-height:0; margin:0; padding:9px 18px; border:1px solid var(--line); border-radius:999px; background:var(--surface-solid); color:var(--muted); font-size:13.5px; font-weight:600; cursor:pointer; transition:all .16s ease; }
+.drive-tab:hover { border-color:var(--drive-accent); color:var(--text-main); }
+.drive-tab.active { background:var(--btn-bg); color:#fff; border-color:transparent; box-shadow:var(--drive-glow); }
+
+/* 消息存档：左侧房间 + 右侧消息 */
+.arc-wrap { display:flex; height:calc(100dvh - 190px); min-height:420px; max-width:1180px; margin:0 auto; background:var(--surface-solid); border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 12px 40px rgba(16,24,40,.08); }
+.arc-sidebar { flex:0 0 300px; display:flex; flex-direction:column; border-right:1px solid var(--line); background:var(--panel-soft, var(--surface-solid)); min-width:0; }
+.arc-sidebar-head { display:flex; align-items:center; justify-content:space-between; padding:14px 16px 10px; font-size:15px; color:var(--text-main); }
+.arc-sidebar-head button { width:auto; min-height:0; margin:0; padding:4px 9px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--muted); cursor:pointer; font-size:13px; }
+.arc-room-search { margin:0 12px 10px; padding:9px 12px; border:1px solid var(--input-border); border-radius:9px; background:var(--input-bg); color:var(--text-main); font-size:13px; outline:none; }
+.arc-room-search:focus { border-color:var(--drive-accent); }
+.arc-room-list { flex:1; overflow-y:auto; padding:0 8px 10px; }
+.arc-room-item { display:flex; gap:10px; align-items:center; padding:10px; border-radius:11px; cursor:pointer; transition:background .14s; }
+.arc-room-item:hover { background:var(--chip-bg); }
+.arc-room-item.active { background:var(--btn-bg); color:#fff; }
+.arc-room-item.active .arc-room-bottom span, .arc-room-item.active .arc-room-top time { color:rgba(255,255,255,.8); }
+.arc-room-avatar { flex:0 0 42px; height:42px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:17px; font-weight:700; color:#fff; background:linear-gradient(135deg,var(--drive-accent),#8b5cf6); }
+.arc-room-meta { flex:1; min-width:0; }
+.arc-room-top { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.arc-room-top b { font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.arc-room-top time { font-size:11px; color:var(--muted); flex-shrink:0; }
+.arc-room-bottom { display:flex; justify-content:space-between; gap:8px; margin-top:4px; }
+.arc-room-bottom span { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.arc-room-bottom i { font-style:normal; font-size:10.5px; color:var(--muted); background:var(--chip-bg); border-radius:999px; padding:1px 7px; flex-shrink:0; }
+
+.arc-main { flex:1; display:flex; flex-direction:column; min-width:0; }
+.arc-main-head { display:flex; align-items:center; padding:13px 20px; border-bottom:1px solid var(--line); font-size:14px; color:var(--muted); }
+.arc-main-head b { display:block; font-size:15px; color:var(--text-main); }
+.arc-main-head small { display:block; font-size:11.5px; color:var(--muted); margin-top:2px; }
+.arc-messages { flex:1; overflow-y:auto; padding:18px 20px; display:flex; flex-direction:column; gap:14px; background:var(--bg, #f4f5fb); }
+.arc-empty { margin:auto; text-align:center; color:var(--muted); font-size:13px; }
+.arc-loading { padding:20px; text-align:center; color:var(--muted); font-size:13px; }
+.arc-msg-row { display:flex; gap:9px; align-items:flex-start; max-width:80%; }
+.arc-msg-row.mine { align-self:flex-end; flex-direction:row-reverse; }
+.arc-msg-avatar { flex:0 0 36px; }
+.arc-msg-avatar .message-avatar { width:36px; height:36px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:15px; object-fit:cover; }
+.arc-msg-stack { min-width:0; display:flex; flex-direction:column; }
+.arc-msg-row.mine .arc-msg-stack { align-items:flex-end; }
+.arc-msg-sender { font-size:11px; color:var(--muted); margin:0 2px 4px; }
+.arc-msg-sender time { margin-left:6px; opacity:.75; }
+.arc-msg-bubble { max-width:100%; padding:9px 12px; border-radius:4px 14px 14px 14px; background:var(--surface-solid); border:1px solid var(--line); color:var(--text-main); font-size:14px; line-height:1.55; word-break:break-word; box-shadow:0 1px 3px rgba(16,24,40,.05); }
+.arc-msg-row.mine .arc-msg-bubble { border-radius:14px 4px 14px 14px; background:var(--btn-bg); color:#fff; border-color:transparent; }
+.arc-msg-text { white-space:pre-wrap; }
+.arc-msg-media { margin-bottom:4px; }
+.arc-msg-img { max-width:min(100%,300px); max-height:300px; border-radius:8px; display:block; cursor:zoom-in; }
+.arc-msg-audio { max-width:280px; height:36px; }
+.arc-msg-file { display:inline-block; padding:5px 10px; border:1px solid var(--line); border-radius:8px; color:inherit; text-decoration:none; font-size:13px; }
+.arc-system-msg { align-self:center; font-size:11.5px; color:var(--muted); background:var(--chip-bg); padding:4px 12px; border-radius:999px; }
+
+@media (max-width: 760px) {
+  .arc-wrap { height:calc(100dvh - 180px); flex-direction:column; }
+  .arc-sidebar { flex:0 0 auto; max-height:180px; border-right:0; border-bottom:1px solid var(--line); }
+  .arc-room-list { display:flex; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; gap:6px; }
+  .arc-room-item { flex:0 0 210px; }
+  .arc-msg-row { max-width:92%; }
 }
 
