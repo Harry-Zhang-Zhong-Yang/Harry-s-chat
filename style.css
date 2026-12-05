@@ -2569,3 +2569,155 @@
     :root[data-theme="b"] .auth-input::placeholder { color: rgba(255,255,255,0.45); }
 }
 
+/* ============================================================
+   我的云盘（3.7.50）
+   ============================================================ */
+#drive-page { display:none; position:fixed; inset:0; z-index:8200; background:var(--bg, #f4f5fb); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+#drive-page.show { display:block; animation:driveFade .22s ease-out; }
+@keyframes driveFade { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+.drive-head-actions { margin-left:auto; display:flex; align-items:center; gap:6px; }
+.drive-head-btn { width:auto !important; min-height:0 !important; margin:0 !important; padding:6px 11px !important; border:1px solid var(--line) !important; border-radius:9px; background:var(--chip-bg, transparent) !important; color:var(--text-main) !important; font-size:12px; cursor:pointer; white-space:nowrap; }
+.drive-head-btn:hover { border-color:var(--btn-color); color:var(--btn-color) !important; }
+.drive-body { max-width:1080px; margin:0 auto; padding:16px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+
+.drive-hero { position:relative; overflow:hidden; border-radius:16px; padding:20px 22px; margin-bottom:12px; color:#fff; background:linear-gradient(125deg,#4f46e5 0%,#7c3aed 48%,#2563eb 100%); box-shadow:0 10px 30px rgba(79,70,229,.22); }
+.drive-hero::after { content:''; position:absolute; width:210px; height:210px; right:-60px; top:-90px; border-radius:50%; background:rgba(255,255,255,.14); }
+.drive-hero-title { font-size:20px; font-weight:800; letter-spacing:.02em; }
+.drive-hero-sub { font-size:12.5px; opacity:.86; margin-top:5px; line-height:1.6; }
+
+.drive-quota { background:var(--surface-solid); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:12px; }
+.drive-quota-top { display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px; color:var(--muted); margin-bottom:9px; }
+.drive-quota-top b { color:var(--text-main); font-size:15px; }
+.drive-quota-track { height:8px; border-radius:999px; background:var(--chip-bg, #eef0f5); overflow:hidden; }
+.drive-quota-fill { height:100%; border-radius:999px; background:linear-gradient(90deg,#6366f1,#8b5cf6); transition:width .45s ease; }
+.drive-quota-tip { font-size:11px; color:var(--muted); margin-top:8px; }
+
+.drive-dropzone { border:2px dashed var(--line); border-radius:14px; padding:20px 14px; text-align:center; background:var(--surface-solid); transition:all .18s; cursor:pointer; }
+.drive-dropzone:hover, .drive-dropzone.dragover { border-color:var(--btn-color, #6366f1); background:color-mix(in srgb, var(--btn-color, #6366f1) 7%, var(--surface-solid)); transform:translateY(-1px); }
+.drive-drop-icon { font-size:28px; line-height:1; }
+.drive-drop-text { font-size:13.5px; color:var(--text-main); margin-top:8px; }
+.drive-drop-text button { width:auto; min-height:0; margin:0; padding:0; border:0; background:none; color:var(--btn-color, #6366f1); font-weight:700; cursor:pointer; font-size:13.5px; }
+.drive-drop-sub { font-size:11.5px; color:var(--muted); margin-top:5px; }
+
+.drive-toolbar { display:flex; align-items:center; gap:8px; margin:14px 0 12px; flex-wrap:wrap; }
+.drive-search { flex:1; min-width:150px; padding:9px 12px; border:1px solid var(--input-border); border-radius:10px; background:var(--input-bg); color:var(--text-main); font-size:13px; outline:none; }
+.drive-search:focus { border-color:var(--btn-color, #6366f1); }
+.drive-sort { width:auto; padding:9px 10px; border:1px solid var(--input-border); border-radius:10px; background:var(--input-bg); color:var(--text-main); font-size:12.5px; outline:none; }
+.drive-view-switch { display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--surface-solid); }
+.drive-view-switch button { width:34px; min-height:0; margin:0; padding:7px 0; border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:14px; }
+.drive-view-switch button.active { background:var(--btn-bg); color:#fff; }
+.drive-upload-btn { width:auto !important; min-height:0 !important; margin:0 !important; padding:9px 16px !important; border:0; border-radius:10px; background:var(--btn-bg) !important; color:#fff !important; font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap; }
+
+.drive-list.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(142px, 1fr)); gap:11px; }
+.drive-list.list { display:flex; flex-direction:column; gap:7px; }
+.drive-empty { grid-column:1/-1; text-align:center; padding:52px 14px; color:var(--muted); }
+.drive-empty-icon { font-size:46px; line-height:1; margin-bottom:10px; }
+.drive-empty-title { font-size:14px; font-weight:700; color:var(--text-main); }
+.drive-empty-sub { font-size:12px; margin-top:6px; line-height:1.7; }
+
+.drive-card { background:var(--surface-solid); border:1px solid var(--line); border-radius:13px; overflow:hidden; cursor:pointer; transition:transform .16s, box-shadow .16s; }
+.drive-card:hover { transform:translateY(-2px); box-shadow:0 8px 22px rgba(16,24,40,.12); }
+.drive-card-media { position:relative; height:112px; display:flex; align-items:center; justify-content:center; background:var(--chip-bg, #f1f2f7); overflow:hidden; }
+.drive-card-media .drive-thumb { width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:40px; }
+.drive-card-media .drive-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.drive-card-media .drive-thumb.img { background:linear-gradient(135deg,#e0e7ff,#f5f3ff); }
+.drive-card-media .drive-thumb.aud { background:linear-gradient(135deg,#dcfce7,#f0fdf4); }
+.drive-card-media .drive-thumb.vid { background:linear-gradient(135deg,#ffe4e6,#fff1f2); }
+.drive-card-media .drive-thumb.pdf { background:linear-gradient(135deg,#fee2e2,#fef2f2); }
+.drive-card-more { position:absolute; right:7px; top:7px; width:auto; min-height:0; margin:0; padding:3px 7px; border:0; border-radius:8px; background:rgba(0,0,0,.45); color:#fff; font-size:13px; cursor:pointer; opacity:0; transition:opacity .15s; }
+.drive-card:hover .drive-card-more { opacity:1; }
+.drive-card-info { padding:9px 10px 11px; }
+.drive-card-info b { display:block; font-size:12.5px; color:var(--text-main); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.drive-card-info span { display:block; font-size:10.5px; color:var(--muted); margin-top:4px; }
+
+.drive-row { display:flex; align-items:center; gap:11px; padding:9px 12px; background:var(--surface-solid); border:1px solid var(--line); border-radius:11px; cursor:pointer; }
+.drive-row:hover { border-color:var(--btn-color, #6366f1); }
+.drive-row-icon { flex:0 0 40px; height:40px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:20px; background:var(--chip-bg, #f1f2f7); }
+.drive-row-name { flex:1; min-width:0; }
+.drive-row-name b { display:block; font-size:13px; color:var(--text-main); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.drive-row-name span { display:block; font-size:11px; color:var(--muted); margin-top:3px; }
+.drive-row-ops { display:flex; gap:5px; }
+.drive-row-ops button { width:auto; min-height:0; margin:0; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--text-main); cursor:pointer; font-size:13px; }
+.drive-row-ops button.danger:hover { color:#dc2626; border-color:#dc2626; }
+
+.drive-preview { display:none; position:fixed; inset:0; z-index:9800; background:rgba(0,0,0,.72); align-items:center; justify-content:center; padding:18px; backdrop-filter:blur(4px); }
+.drive-preview.show { display:flex; animation:driveFade .2s ease-out; }
+.drive-preview-card { width:min(900px, 100%); max-height:90vh; max-height:90dvh; display:flex; flex-direction:column; background:var(--surface-solid); border:1px solid var(--line); border-radius:15px; overflow:hidden; }
+.drive-preview-header { display:flex; align-items:center; gap:10px; padding:12px 15px; border-bottom:1px solid var(--line); font-size:13.5px; font-weight:700; color:var(--text-main); }
+.drive-preview-header span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.drive-preview-header button { width:auto; min-height:0; margin:0; padding:3px 8px; border:0; background:none; color:var(--muted); font-size:18px; cursor:pointer; }
+.drive-preview-body { flex:1; min-height:180px; display:flex; align-items:center; justify-content:center; padding:14px; background:rgba(0,0,0,.05); overflow:auto; }
+.drive-preview-img { max-width:100%; max-height:68vh; object-fit:contain; border-radius:8px; }
+.drive-preview-audio, .drive-preview-video { width:100%; max-height:68vh; }
+.drive-preview-loading { color:var(--muted); font-size:13px; text-align:center; }
+.drive-preview-foot { padding:10px 14px; border-top:1px solid var(--line); text-align:right; }
+
+@media (max-width: 560px) {
+    .drive-body { padding:12px 11px calc(30px + env(safe-area-inset-bottom, 0px)); }
+    .drive-hero { padding:16px; }
+    .drive-hero-title { font-size:18px; }
+    .drive-list.grid { grid-template-columns:repeat(2, 1fr); gap:9px; }
+    .drive-card-media { height:96px; }
+    .drive-toolbar { gap:6px; }
+    .drive-sort { max-width:96px; }
+    .drive-head-actions .drive-head-btn:first-child { font-size:0; padding:6px 9px !important; }
+    .drive-head-actions .drive-head-btn:first-child::before { content:'📦'; font-size:14px; }
+}
+
+:root[data-theme="b"] .drive-hero { background:linear-gradient(125deg,#4338ca,#7c3aed 52%,#0891b2); }
+:root[data-theme="b"] .drive-quota-fill { background:linear-gradient(90deg,#818cf8,#c084fc); }
+
+/* ============================================================
+   3.7.51 视觉打磨：全局微交互 + 云盘高级质感（纯本地，无 CDN）
+   ============================================================ */
+:root { --drive-accent: #6366f1; --drive-glow: 0 10px 34px rgba(99,102,241,.28); }
+
+/* 全局：精致滚动条 + 主按钮微抬升 + 键盘焦点环 */
+::-webkit-scrollbar { width:10px; height:10px; }
+::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--muted, #a1a1aa) 38%, transparent); border-radius:99px; border:2px solid transparent; background-clip:padding-box; }
+::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--muted, #a1a1aa) 62%, transparent); background-clip:padding-box; }
+::-webkit-scrollbar-track { background:transparent; }
+.auth-btn, .drive-upload-btn, .drive-head-btn { transition:transform .16s ease, box-shadow .16s ease, opacity .2s ease, border-color .16s ease; }
+.auth-btn:hover, .drive-upload-btn:hover { transform:translateY(-1px); box-shadow:var(--drive-glow); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--drive-accent); outline-offset:2px; }
+
+/* Hero：网格光晕 + 漂浮光斑 */
+.drive-hero { isolation:isolate; }
+.drive-hero::before { content:''; position:absolute; inset:0; z-index:-1; opacity:.45;
+  background-image:linear-gradient(rgba(255,255,255,.10) 1px, transparent 1px), linear-gradient(90deg,rgba(255,255,255,.10) 1px, transparent 1px);
+  background-size:26px 26px; -webkit-mask-image:linear-gradient(135deg,#000,transparent 72%); mask-image:linear-gradient(135deg,#000,transparent 72%); }
+.drive-hero::after { animation:driveFloat 9s ease-in-out infinite; }
+@keyframes driveFloat { 0%,100% { transform:translate(0,0) scale(1); } 50% { transform:translate(-18px,14px) scale(1.14); } }
+
+/* 容量条：流光扫过 */
+.drive-quota-fill { position:relative; overflow:hidden; }
+.drive-quota-fill::after { content:''; position:absolute; inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);
+  transform:translateX(-100%); animation:driveShine 3.4s ease-in-out infinite; }
+@keyframes driveShine { 0% { transform:translateX(-100%); } 60%,100% { transform:translateX(100%); } }
+
+/* 上传区：呼吸光晕 + 图标浮动 */
+.drive-dropzone { position:relative; overflow:hidden; }
+.drive-dropzone::before { content:''; position:absolute; inset:-40%; pointer-events:none;
+  background:radial-gradient(circle at 50% 50%, rgba(99,102,241,.12), transparent 62%); opacity:0; transition:opacity .25s; }
+.drive-dropzone:hover::before, .drive-dropzone.dragover::before { opacity:1; }
+.drive-drop-icon { animation:driveBob 3.4s ease-in-out infinite; }
+@keyframes driveBob { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-5px); } }
+
+/* 文件卡片：依次浮现 */
+.drive-list.grid .drive-card { animation:driveCardIn .4s cubic-bezier(.22,1,.36,1) both; }
+.drive-list.grid .drive-card:nth-child(1){animation-delay:.02s}.drive-list.grid .drive-card:nth-child(2){animation-delay:.05s}
+.drive-list.grid .drive-card:nth-child(3){animation-delay:.08s}.drive-list.grid .drive-card:nth-child(4){animation-delay:.11s}
+.drive-list.grid .drive-card:nth-child(5){animation-delay:.14s}.drive-list.grid .drive-card:nth-child(6){animation-delay:.17s}
+.drive-list.grid .drive-card:nth-child(7){animation-delay:.20s}.drive-list.grid .drive-card:nth-child(8){animation-delay:.23s}
+.drive-list.grid .drive-card:nth-child(9){animation-delay:.26s}.drive-list.grid .drive-card:nth-child(10){animation-delay:.29s}
+.drive-list.grid .drive-card:nth-child(11){animation-delay:.32s}.drive-list.grid .drive-card:nth-child(12){animation-delay:.35s}
+@keyframes driveCardIn { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:none; } }
+
+/* 搜索聚焦光环 */
+.drive-search:focus { box-shadow:0 0 0 3px color-mix(in srgb, var(--drive-accent) 20%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-hero::after, .drive-quota-fill::after, .drive-drop-icon, .drive-list.grid .drive-card { animation:none !important; }
+}
+
