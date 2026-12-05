@@ -1,33 +1,44 @@
 /* ============================================================
- * 消息存档（3.7.52）：云盘里的"聊天记录回看"
+ * 微信消息存档（3.7.53）
  * ------------------------------------------------------------
- * 像聊天软件一样：左边房间（群聊）列表，右边聊天气泡，直接看历史消息。
- * 数据来源：messages 表（anon 可读）+ rooms 表（房间名）。只读取，不改动任何消息。
- * 头像沿用 app.js 的 hashGradient / avatarStorageKey / escapeHtml（都是全局函数）。
+ * 不读网站自己的 messages 表。数据来源是用户上传到云盘（私有桶
+ * cloud_drive）的「微信聊天导出 JSON」，像微信 PC 一样按会话查看。
+ *
+ * 支持的 JSON 结构（wxn_export_all / 常见微信导出器）：
+ *   { wxid, nick_name, exported_at,
+ *     chats: [{ username, name, message_count }],
+ *     messages: [{ chat, sender_name, sender_id, type, type_code,
+ *                  content, create_time, sort_seq }] }
+ * 也兼容只有 messages 数组、没有 chats 的情况。
+ *
+ * 隐私：文件本身存在私有桶，读取走 drive-download 服务端签名（10 分钟），
+ *      签名 URL 用反代域名替换，国内可达。全程不落第三方。
  * ============================================================ */
 (function () {
   'use strict';
 
-  var A = null;                 // supabaseClient，延迟取（defer 顺序不保证）
-  var rooms = [];               // [{code, name, count, last_at}]
-  var currentCode = '';
-  var msgs = [];
-  var roomNames = {};
+  var A = null;
+  var SOURCES = [];          // 云盘里的 .json 文件 [{name, path, size, created_at}]
+  var currentPath = '';      // 当前选中的存档文件路径
+  var data = null;           // 解析后的 JSON
+  var chatList = [];         // [{username, name, count, last_at, last_msg}]
+  var currentChat = '';
+  var myWxid = '';
 
   function byId(id) { return document.getElementById(id); }
-  function client() {
-    if (!A && typeof supabaseClient !== 'undefined') A = supabaseClient;
-    return A;
-  }
+  function client() { if (!A && typeof supabaseClient !== 'undefined') A = supabaseClient; return A; }
   function esc(s) {
     if (typeof escapeHtml === 'function') return escapeHtml(s);
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
     });
   }
-  function me() {
-    try { return (typeof getLoggedInUser === 'function' ? getLoggedInUser() : '') || localStorage.getItem('chat_logged_user') || ''; }
-    catch (e) { return ''; }
+  function sess() {
+    try { return (typeof dmSession === 'function' ? dmSession() : '') || localStorage.getItem('chat_dm_session') || ''; } catch (e) { return ''; }
+  }
+  function act(action, payload) {
+    if (typeof window.callServerAction !== 'function') return Promise.reject(new Error('主程序尚未加载'));
+    return window.callServerAction(null, action, Object.assign({ session: sess() }, payload || {}));
   }
   function grad(name) {
     try { if (typeof hashGradient === 'function') return hashGradient(name || '?'); } catch (e) {}
@@ -35,85 +46,155 @@
     return 'linear-gradient(135deg, hsl(' + h + ',58%,58%), hsl(' + ((h + 40) % 360) + ',58%,48%))';
   }
   function avatar(name) {
-    var key = '';
-    try { if (typeof avatarStorageKey === 'function') key = avatarStorageKey(name); } catch (e) {}
-    var saved = key ? localStorage.getItem(key) : '';
-    if (saved) return '<img class="message-avatar" src="' + esc(saved) + '" alt="' + esc(name) + '的头像">';
     return '<span class="message-avatar" style="background:' + grad(name) + ';color:#fff;">' + esc(String(name || '?').slice(0, 1)) + '</span>';
   }
-  function fmtTime(s) {
-    var d = new Date(s); if (isNaN(d.getTime())) return '';
+  function isMe(senderName, senderId) {
+    // 导出 JSON 的 nick_name/wxid 是机主；群聊里 sender_name 可能与 nick_name 一致
+    if (data && data.nick_name && senderName === data.nick_name) return true;
+    if (data && data.wxid && String(senderId) === String(data.wxid)) return true;
+    return false;
+  }
+  function fmtTime(sec) {
+    var d = new Date(Number(sec) * 1000); if (isNaN(d.getTime())) return '';
     var now = new Date();
-    var sameDay = d.toDateString() === now.toDateString();
+    var same = d.toDateString() === now.toDateString();
     var hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    return sameDay ? hhmm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm;
+    return same ? hhmm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm;
+  }
+  function fmtDay(sec) {
+    var d = new Date(Number(sec) * 1000); if (isNaN(d.getTime())) return '';
+    var now = new Date();
+    if (d.toDateString() === now.toDateString()) return '今天';
+    var y = new Date(now.getTime() - 86400000);
+    if (d.toDateString() === y.toDateString()) return '昨天';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
 
-  /* ------------------------- 加载房间 + 消息概览 ------------------------- */
-  window.arcLoad = async function () {
-    var list = byId('arc-room-list');
-    if (list) list.innerHTML = '<div class="arc-loading">正在加载消息…</div>';
-    var db = client();
-    if (!db) { if (list) list.innerHTML = '<div class="arc-empty">数据库未就绪</div>'; return; }
-    try {
-      // 一次性取全部消息（messages 表 anon 可读），本地按房间分组
-      var all = [], from = 0, step = 1000;
-      while (true) {
-        var q = await db.from('messages')
-          .select('id,room_code,sender,content,media_url,media_type,created_at')
-          .order('id', { ascending: false }).range(from, from + step - 1);
-        if (q.error) throw q.error;
-        var rows = q.data || [];
-        all = all.concat(rows);
-        if (rows.length < step) break;
-        from += step;
-        if (from > 50000) break;
-      }
-      // 房间名
-      var rq = await db.from('rooms').select('room_code,room_name');
-      roomNames = {};
-      (rq.data || []).forEach(function (r) { roomNames[r.room_code] = r.room_name; });
+  /* 剥掉 content 里的 "wxid:\n" 前缀；处理系统消息模板、XML 卡片，提取可读文本 */
+  function cleanContent(m) {
+    var s = String(m.content || '');
+    var nl = s.indexOf('\n');
+    if (nl > 0 && /^[A-Za-z0-9_@-]{4,60}$/.test(s.slice(0, nl))) s = s.slice(nl + 1);
+    var code = Number(m.type_code || 0);
+    var type = String(m.type || '');
 
-      var byRoom = {};
-      all.forEach(function (m) {
-        var c = m.room_code || '(无房间)';
-        if (!byRoom[c]) byRoom[c] = { code: c, count: 0, last_at: m.created_at, last_msg: m };
-        byRoom[c].count++;
-      });
-      rooms = Object.keys(byRoom).map(function (c) {
-        var b = byRoom[c];
-        b.name = roomNames[c] || c;
-        return b;
-      }).sort(function (a, b) { return new Date(b.last_at) - new Date(a.last_at); });
-
-      renderRoomList();
-      if (currentCode && byRoom[currentCode]) openRoom(currentCode, all);
-      else if (rooms.length) openRoom(rooms[0].code, all);
-      else {
-        var box = byId('arc-messages');
-        if (box) box.innerHTML = '<div class="arc-empty">还没有任何聊天记录</div>';
-        var head = byId('arc-main-head');
-        if (head) head.innerHTML = '<span>消息存档</span>';
+    // 系统消息：从 CDATA 模板里抠出第一条可读文案
+    if (type === '系统消息' || code === 10000) {
+      var tpl = s.match(/<!\[CDATA\[([^\]]{2,200})\]\]>/);
+      if (tpl) {
+        var txt = tpl[1].replace(/\$[^$]+\$/g, '某某').trim();
+        if (txt && !/^[\s]*$/.test(txt)) return txt;
       }
-      window.__arcAll = all;
-    } catch (e) {
-      if (list) list.innerHTML = '<div class="arc-empty">加载失败：' + esc(e && e.message || '请重试') + '</div>';
+      return '[系统消息]';
     }
+    // XML 卡片（文件/链接/公告）：抠 <datadesc> 或 <title>
+    if (s.indexOf('<?xml') === 0 || s.indexOf('<msg') === 0) {
+      var desc = s.match(/<datadesc>([\s\S]*?)<\/datadesc>/);
+      if (desc) return '[卡片] ' + desc[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim().slice(0, 300);
+      var title = s.match(/<title>([\s\S]*?)<\/title>/);
+      if (title) return '[链接] ' + title[1].trim().slice(0, 120);
+      return '[' + (type || '卡片') + ']';
+    }
+    return s;
+  }
+
+  function isImage(m) { return String(m.type) === '图片' || Number(m.type_code) === 3; }
+  function isVoice(m) { return String(m.type) === '语音' || Number(m.type_code) === 34; }
+  function isVideo(m) { return String(m.type) === '视频' || Number(m.type_code) === 43; }
+  function isSticker(m) { return String(m.type) === '动画表情' || Number(m.type_code) === 47 || Number(m.type_code) === 49; }
+  function isSystem(m) { return String(m.type) === '系统消息' || Number(m.type_code) === 10000; }
+
+  /* ---------------- 载入云盘里的 JSON 文件列表 ---------------- */
+  async function refreshSources() {
+    var sel = byId('arc-source-select');
+    if (!sel) return;
+    try {
+      var r = await act('drive-list', {});
+      SOURCES = (r.files || []).filter(function (f) {
+        return /\.json$/i.test(f.file_name) || /json/.test(f.mime_type || '');
+      }).sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); });
+      var opts = '<option value="">— 选择云盘里的微信导出文件 —</option>';
+      SOURCES.forEach(function (f) {
+        opts += '<option value="' + esc(f.object_path) + '">' + esc(f.file_name) + ' (' + (f.file_size / 1024).toFixed(0) + ' KB)</option>';
+      });
+      sel.innerHTML = opts;
+      // 记忆上次选择
+      var last = localStorage.getItem('arc_last_source');
+      if (last && SOURCES.some(function (f) { return f.object_path === last; })) {
+        sel.value = last;
+        selectSource(last);
+      }
+    } catch (e) {
+      sel.innerHTML = '<option value="">加载失败：' + esc(e && e.message || '请重试') + '</option>';
+    }
+  }
+
+  window.arcSelectSource = function (path) {
+    if (!path) {
+      chatList = []; currentChat = ''; data = null;
+      var list = byId('arc-room-list'); if (list) list.innerHTML = '<div class="arc-empty">先选一个存档文件</div>';
+      var box = byId('arc-messages'); if (box) box.innerHTML = '<div class="arc-empty">从左侧选择会话</div>';
+      var head = byId('arc-main-head'); if (head) head.innerHTML = '<span>微信消息存档</span>';
+      return;
+    }
+    localStorage.setItem('arc_last_source', path);
+    selectSource(path);
   };
 
-  function renderRoomList() {
+  async function selectSource(path) {
+    var list = byId('arc-room-list');
+    if (list) list.innerHTML = '<div class="arc-loading">正在读取存档…</div>';
+    try {
+      var r = await act('drive-download', { paths: [path] });
+      var u = r && r.urls && r.urls[path];
+      if (!u) throw new Error('下载地址获取失败');
+      // 官方域名 → 反代域名（国内可达）
+      u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, (typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : '') + '/storage/v1');
+      var resp = await fetch(u);
+      if (!resp.ok) throw new Error('读取文件失败 (HTTP ' + resp.status + ')');
+      var json = await resp.json();
+      data = json;
+      myWxid = json.wxid || '';
+      parseJson(json);
+    } catch (e) {
+      if (list) list.innerHTML = '<div class="arc-empty">读取失败：' + esc(e && e.message || '请重试') + '</div>';
+    }
+  }
+
+  function parseJson(json) {
+    var msgs = Array.isArray(json.messages) ? json.messages : [];
+    var nameMap = {};
+    (json.chats || []).forEach(function (c) { nameMap[c.username] = c.name; });
+    var byChat = {};
+    msgs.forEach(function (m) {
+      var c = m.chat || '(未知会话)';
+      if (!byChat[c]) byChat[c] = { username: c, name: nameMap[c] || c, count: 0, last_at: m.create_time || m.sort_seq / 1000 || 0, last_msg: m };
+      byChat[c].count++;
+      var t = Number(m.create_time || 0);
+      if (t > byChat[c].last_at) { byChat[c].last_at = t; byChat[c].last_msg = m; }
+    });
+    chatList = Object.keys(byChat).map(function (c) { return byChat[c]; })
+      .sort(function (a, b) { return b.last_at - a.last_at; });
+    renderChatList();
+    if (chatList.length) openChat(currentChat && byChat[currentChat] ? currentChat : chatList[0].username);
+    else {
+      var box = byId('arc-messages'); if (box) box.innerHTML = '<div class="arc-empty">这个存档里没有消息</div>';
+      var head = byId('arc-main-head'); if (head) head.innerHTML = '<span>微信消息存档</span>';
+    }
+  }
+
+  function renderChatList() {
     var list = byId('arc-room-list');
     if (!list) return;
-    if (!rooms.length) { list.innerHTML = '<div class="arc-empty">没有群聊</div>'; return; }
+    if (!chatList.length) { list.innerHTML = '<div class="arc-empty">没有会话</div>'; return; }
     var html = '';
-    rooms.forEach(function (r) {
-      var last = r.last_msg || {};
-      var preview = last.content || (last.media_type === 'image' ? '[图片]' : last.media_type === 'audio' ? '[语音]' : last.media_type === 'file' ? '[文件]' : '');
-      preview = String(preview).replace(/\n\n\[文件元数据:[\s\S]*?\]/, '').slice(0, 28);
-      html += '<div class="arc-room-item' + (r.code === currentCode ? ' active' : '') + '" data-code="' + esc(r.code) + '" onclick="window.arcOpenRoom(\'' + esc(r.code).replace(/'/g, "\\'") + '\')">' +
-        '<div class="arc-room-avatar">' + esc(r.name.slice(0, 1)) + '</div>' +
-        '<div class="arc-room-meta"><div class="arc-room-top"><b>' + esc(r.name) + '</b><time>' + fmtTime(r.last_at) + '</time></div>' +
-        '<div class="arc-room-bottom"><span>' + esc(preview) + '</span><i>' + r.count + '</i></div></div>' +
+    chatList.forEach(function (c) {
+      var last = c.last_msg || {};
+      var preview = cleanContent(last).slice(0, 26);
+      html += '<div class="arc-room-item' + (c.username === currentChat ? ' active' : '') + '" data-chat="' + esc(c.username) + '" onclick="window.arcOpenChat(\'' + esc(c.username).replace(/'/g, "\\'") + '\')">' +
+        '<div class="arc-room-avatar">' + esc(String(c.name).slice(0, 1)) + '</div>' +
+        '<div class="arc-room-meta"><div class="arc-room-top"><b>' + esc(c.name) + '</b><time>' + fmtTime(c.last_at) + '</time></div>' +
+        '<div class="arc-room-bottom"><span>' + esc(preview) + '</span><i>' + c.count + '</i></div></div>' +
         '</div>';
     });
     list.innerHTML = html;
@@ -122,78 +203,100 @@
   window.arcFilterRooms = function (v) {
     var q = String(v || '').trim().toLowerCase();
     document.querySelectorAll('#arc-room-list .arc-room-item').forEach(function (el) {
-      var code = el.getAttribute('data-code') || '';
-      var r = rooms.find(function (x) { return x.code === code; });
-      var hit = !q || (r && (String(r.name).toLowerCase().indexOf(q) >= 0 || code.toLowerCase().indexOf(q) >= 0));
+      var code = el.getAttribute('data-chat') || '';
+      var c = chatList.find(function (x) { return x.username === code; });
+      var hit = !q || (c && (String(c.name).toLowerCase().indexOf(q) >= 0 || code.toLowerCase().indexOf(q) >= 0));
       el.style.display = hit ? '' : 'none';
     });
   };
 
-  window.arcOpenRoom = function (code) {
-    openRoom(code, window.__arcAll || []);
-  };
+  window.arcOpenChat = function (code) { openChat(code); };
+  window.arcReloadSource = function () { if (currentPath) selectSource(currentPath); };
 
-  function openRoom(code, all) {
-    currentCode = code;
-    var r = rooms.find(function (x) { return x.code === code; });
+  function openChat(code) {
+    currentChat = code;
+    var c = chatList.find(function (x) { return x.username === code; });
     var head = byId('arc-main-head');
-    if (head) head.innerHTML = '<div><b>' + esc(r ? r.name : code) + '</b><small>' + (r ? r.count + ' 条消息' : '') + '</small></div>';
-    msgs = (all || []).filter(function (m) { return (m.room_code || '(无房间)') === code; })
-      .sort(function (a, b) { return new Date(a.created_at) - new Date(b.created_at); });
-    renderMessages();
-    renderRoomList();
+    if (head) head.innerHTML = '<div><b>' + esc(c ? c.name : code) + '</b><small>' + (c ? c.count + ' 条消息' : '') + '</small></div>';
+    var msgs = (data.messages || []).filter(function (m) { return (m.chat || '(未知会话)') === code; })
+      .sort(function (a, b) { return (Number(a.create_time) || a.sort_seq / 1000) - (Number(b.create_time) || b.sort_seq / 1000); });
+    renderMessages(msgs);
+    renderChatList();
   }
 
-  function msgBody(m) {
-    var c = String(m.content || '');
-    // 去掉文件元数据标记
-    c = c.replace(/\n\n\[文件元数据:[\s\S]*?\]/, '').trim();
-    var media = '';
-    if (m.media_url && m.media_type === 'image') {
-      media = '<img class="arc-msg-img" src="' + esc(m.media_url) + '" alt="图片" onclick="window.arcOpenImage(\'' + esc(m.media_url).replace(/'/g, "\\'") + '\')">';
-    } else if (m.media_url && m.media_type === 'audio') {
-      media = '<audio class="arc-msg-audio" controls src="' + esc(m.media_url) + '"></audio>';
-    } else if (m.media_url && m.media_type === 'file') {
-      media = '<a class="arc-msg-file" href="' + esc(m.media_url) + '" target="_blank" rel="noopener">📎 文件</a>';
-    }
-    var sys = String(m.media_type || '').indexOf('system_') === 0;
-    if (sys) return '<div class="arc-system-msg">' + esc(c || '系统消息') + '</div>';
-    return (media ? '<div class="arc-msg-media">' + media + '</div>' : '') + (c ? '<div class="arc-msg-text">' + esc(c) + '</div>' : '');
-  }
-
-  function renderMessages() {
+  function renderMessages(msgs) {
     var box = byId('arc-messages');
     if (!box) return;
-    if (!msgs.length) { box.innerHTML = '<div class="arc-empty">这个群聊还没有消息</div>'; return; }
-    var self = me();
-    var html = '';
+    if (!msgs.length) { box.innerHTML = '<div class="arc-empty">没有消息</div>'; return; }
+    var html = '', lastDay = '';
     msgs.forEach(function (m) {
-      var mine = m.sender === self;
+      var sec = Number(m.create_time) || m.sort_seq / 1000 || 0;
+      var day = fmtDay(sec);
+      if (day !== lastDay) { html += '<div class="arc-day">' + esc(day) + '</div>'; lastDay = day; }
+      var sender = m.sender_name || '未知';
+      if (isSystem(m)) {
+        html += '<div class="arc-system-msg">' + esc(cleanContent(m)) + '</div>';
+        return;
+      }
+      var mine = isMe(sender, m.sender_id);
+      var body = '';
+      if (isImage(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🖼 图片</span></div>';
+      else if (isVoice(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🎙 语音</span></div>';
+      else if (isVideo(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🎬 视频</span></div>';
+      else if (isSticker(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">😀 表情</span></div>';
+      else body = '<div class="arc-msg-text">' + esc(cleanContent(m)) + '</div>';
+
       html += '<div class="arc-msg-row ' + (mine ? 'mine' : 'other') + '">' +
-        (mine ? '' : '<div class="arc-msg-avatar">' + avatar(m.sender) + '</div>') +
+        (mine ? '' : '<div class="arc-msg-avatar">' + avatar(sender) + '</div>') +
         '<div class="arc-msg-stack">' +
-        '<div class="arc-msg-sender">' + esc(m.sender) + ' <time>' + fmtTime(m.created_at) + '</time></div>' +
-        '<div class="arc-msg-bubble">' + msgBody(m) + '</div>' +
+        '<div class="arc-msg-sender">' + esc(sender) + ' <time>' + fmtTime(sec) + '</time></div>' +
+        '<div class="arc-msg-bubble">' + body + '</div>' +
         '</div>' +
-        (mine ? '<div class="arc-msg-avatar">' + avatar(m.sender) + '</div>' : '') +
+        (mine ? '<div class="arc-msg-avatar">' + avatar(sender) + '</div>') +
         '</div>';
     });
     box.innerHTML = html;
     box.scrollTop = box.scrollHeight;
   }
 
-  // 图片点击查看：优先复用主程序的 openImageLightbox（支持缩放/拖动/下载）
-  window.arcOpenImage = function (url) {
-    try { if (typeof window.openImageLightbox === 'function') { window.openImageLightbox(url); return; } } catch (e) {}
+  /* ---------------- 上传微信导出 JSON ---------------- */
+  window.arcUploadTrigger = function () { var el = byId('arc-file-input'); if (el) el.click(); };
+  window.arcOnUpload = async function (input) {
+    var f = input.files && input.files[0];
+    input.value = '';
+    if (!f) return;
+    if (f.size > 50 * 1024 * 1024) { showToast('文件超过 50MB', 'error'); return; }
     try {
-      var img = byId('image-lightbox-img');
-      var lb = byId('image-lightbox');
-      if (img && lb) { img.src = url; lb.style.display = 'flex'; return; }
-    } catch (e) {}
-    window.open(url, '_blank');
+      // 先校验是不是合法 JSON
+      var text = await f.text();
+      var parsed = JSON.parse(text);
+      if (!parsed.messages || !Array.isArray(parsed.messages)) throw new Error('不是微信导出 JSON（缺少 messages）');
+      showToast('JSON 校验通过，正在上传…');
+      // 复用 drive 的上传通道
+      var safe = f.name.replace(/[^a-zA-Z0-9\u4e00-\u9fff._-]/g, '_');
+      var r = await act('drive-upload', { filename: safe, size: f.size });
+      if (!r || !r.upload_url) throw new Error('上传通道不可用');
+      var storage = (typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : '') + '/storage/v1';
+      var put = await fetch(storage + r.upload_url, {
+        method: 'PUT',
+        headers: {
+          apikey: typeof SUPABASE_ANON_KEY !== 'undefined' ? SUPABASE_ANON_KEY : '',
+          Authorization: 'Bearer ' + (typeof SUPABASE_ANON_KEY !== 'undefined' ? SUPABASE_ANON_KEY : ''),
+          'Content-Type': 'application/json'
+        },
+        body: f
+      });
+      if (!put.ok) throw new Error('上传失败 (HTTP ' + put.status + ')');
+      await act('drive-commit', { path: r.path, file_name: f.name, file_size: f.size, mime_type: 'application/json', shard: r.shard || 'main' });
+      showToast('上传成功，正在载入…');
+      await refreshSources();
+      var sel = byId('arc-source-select'); if (sel) { sel.value = r.path; selectSource(r.path); }
+    } catch (e) {
+      showToast('导入失败：' + (e && e.message ? e.message : '请重试'), 'error');
+    }
   };
 
-  /* ------------------------- 与 drive.js 的 tab 联动 ------------------------- */
+  /* ---------------- tab 联动 ---------------- */
   window.driveSwitchTab = function (tab) {
     var bf = byId('drive-tab-btn-files'), bc = byId('drive-tab-btn-chats');
     var pf = byId('drive-pane-files'), pc = byId('drive-pane-chats');
@@ -202,12 +305,12 @@
     if (pf) pf.style.display = tab === 'files' ? '' : 'none';
     if (pc) pc.style.display = tab === 'chats' ? '' : 'none';
     window.__driveTab = tab;
-    if (tab === 'chats') window.arcLoad();
+    if (tab === 'chats') refreshSources();
     else if (typeof window.driveLoad === 'function') window.driveLoad();
   };
 
   window.driveRefreshCurrent = function () {
-    if (window.__driveTab === 'chats') window.arcLoad();
+    if (window.__driveTab === 'chats') { if (currentPath) selectSource(currentPath); else refreshSources(); }
     else if (typeof window.driveLoad === 'function') window.driveLoad();
   };
 })();

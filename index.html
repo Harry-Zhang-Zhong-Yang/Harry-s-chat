@@ -738,15 +738,23 @@
     </div>
     </div>
 
-    <!-- 分区二：消息存档（微信 PC 式：左房间列表 + 右消息气泡） -->
+    <!-- 分区二：微信消息存档（微信 PC 式：左会话列表 + 右消息气泡） -->
     <div class="drive-pane" id="drive-pane-chats" style="display:none;">
+        <div class="arc-sourcebar">
+            <span>📂 存档文件：</span>
+            <select id="arc-source-select" onchange="window.arcSelectSource(this.value)">
+                <option value="">— 选择云盘里的微信导出文件 —</option>
+            </select>
+            <button class="arc-upload-btn" onclick="window.arcUploadTrigger()" title="上传微信导出的 JSON 到云盘">＋ 上传导出文件</button>
+            <span class="arc-source-hint">用「聊天导出工具」导出的 JSON，上传后在这里查看</span>
+        </div>
         <div class="arc-wrap">
             <aside class="arc-sidebar">
                 <div class="arc-sidebar-head">
-                    <b>群聊存档</b>
-                    <button onclick="window.arcLoad()" title="刷新">🔄</button>
+                    <b>会话列表</b>
+                    <button onclick="window.arcReloadSource()" title="重新载入当前文件">🔄</button>
                 </div>
-                <input type="text" id="arc-room-search" class="arc-room-search" placeholder="搜索房间" autocomplete="off" oninput="window.arcFilterRooms(this.value)">
+                <input type="text" id="arc-room-search" class="arc-room-search" placeholder="搜索会话" autocomplete="off" oninput="window.arcFilterRooms(this.value)">
                 <div class="arc-room-list" id="arc-room-list"></div>
             </aside>
             <main class="arc-main">
@@ -761,6 +769,7 @@
     </div>
 </div>
 <input type="file" id="drive-file-input" multiple style="display:none;" onchange="window.driveOnFiles(this)">
+<input type="file" id="arc-file-input" accept=".json,application/json" style="display:none;" onchange="window.arcOnUpload(this)">
 
 <!-- 云盘预览（图片/音频/视频） -->
 <div id="drive-preview" class="drive-preview" onclick="if(event.target===this)window.closeDrivePreview()">
