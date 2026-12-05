@@ -252,7 +252,7 @@
         '<div class="arc-msg-sender">' + esc(sender) + ' <time>' + fmtTime(sec) + '</time></div>' +
         '<div class="arc-msg-bubble">' + body + '</div>' +
         '</div>' +
-        (mine ? '<div class="arc-msg-avatar">' + avatar(sender) + '</div>') +
+        (mine ? '<div class="arc-msg-avatar">' + avatar(sender) + '</div>' : '') +
         '</div>';
     });
     box.innerHTML = html;
