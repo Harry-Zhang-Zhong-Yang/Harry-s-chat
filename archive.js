@@ -150,7 +150,7 @@
     c = c.replace(/\n\n\[文件元数据:[\s\S]*?\]/, '').trim();
     var media = '';
     if (m.media_url && m.media_type === 'image') {
-      media = '<img class="arc-msg-img" src="' + esc(m.media_url) + '" alt="图片" onclick="window.openImage(\'' + esc(m.media_url).replace(/'/g, "\\'") + '\')">';
+      media = '<img class="arc-msg-img" src="' + esc(m.media_url) + '" alt="图片" onclick="window.arcOpenImage(\'' + esc(m.media_url).replace(/'/g, "\\'") + '\')">';
     } else if (m.media_url && m.media_type === 'audio') {
       media = '<audio class="arc-msg-audio" controls src="' + esc(m.media_url) + '"></audio>';
     } else if (m.media_url && m.media_type === 'file') {
@@ -182,8 +182,9 @@
     box.scrollTop = box.scrollHeight;
   }
 
-  // 图片点击查看：复用主程序的 lightbox（若存在）
-  window.openImage = function (url) {
+  // 图片点击查看：优先复用主程序的 openImageLightbox（支持缩放/拖动/下载）
+  window.arcOpenImage = function (url) {
+    try { if (typeof window.openImageLightbox === 'function') { window.openImageLightbox(url); return; } } catch (e) {}
     try {
       var img = byId('image-lightbox-img');
       var lb = byId('image-lightbox');
