@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.56";
+    const CHAT_APP_VERSION = "3.7.57";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -581,6 +581,10 @@
     // 上一轮的最新消息缓存（手机列表也用）：首屏直接用已知值排序，避免"先按加入时间画一版再重排"的闪动。
     let prevLatest = {};
     let mobileLatestCache = {};
+    // 鼠标正悬停在房间列表上时冻结「排序移动」：置 true 期间 renderSidebarList 只更新
+    // 文字/高亮，不做 insertBefore（移动已挂载节点 = detach→reattach，会瞬间摧毁 :hover
+    // 高亮并让卡片跳一下）。鼠标离开列表后自动补一次渲染把顺序摆正。
+    let sidebarHoverFrozen = false;
     async function renderRoomSidebar() {
         const user = getLoggedInUser();
         if (!user || !supabaseClient) return;
@@ -845,8 +849,27 @@
             el.classList.toggle('active', it.active);
             el.classList.toggle('sri-dm', it.dm);
             // 3) 只在位置不对时才移动（insertBefore 对已在树上的节点是"移动"，不重建）
+            // 【hover 冻结】鼠标正悬停在列表上时跳过移动：把正在 hover 的节点 insertBefore
+            // 走一遍 detach→reattach，:hover 高亮瞬间消失、transition 重播，用户看到的就是
+            // "鼠标放上去列表突然重绘/房间闪没了"。这里只冻结顺序，文字与高亮照常更新，
+            // 并把签名清空，保证 mouseleave 后的那次渲染能把顺序补摆正。
             const ref = listEl.children[idx] || null;
-            if (el !== ref) listEl.insertBefore(el, ref);
+            if (el !== ref) {
+                let hovered = false;
+                try { hovered = listEl.matches(':hover'); } catch (e) { hovered = false; }
+                if (hovered) {
+                    if (!sidebarHoverFrozen) {
+                        sidebarHoverFrozen = true;
+                        listEl.addEventListener('mouseleave', () => {
+                            sidebarHoverFrozen = false;
+                            renderSidebarList();
+                        }, { once: true });
+                    }
+                    sidebarLastSignature = '';   // 顺序没摆正，签名作废，离开后强制重排
+                    return;                      // 跳过本次移动；新节点留在原地，离开后统一插入
+                }
+                listEl.insertBefore(el, ref);
+            }
         });
     }
 
@@ -2982,12 +3005,42 @@
                 noMoreHistory = false;
                 messagesCache = [];
                 lastKnownMessageId = null; // 跨房间重置，避免新房间消息被误跳过
+                // ===== 3.7.56 消息本地缓存（IndexedDB，web/messages-cache.js）：先铺缓存秒开，网络回来只补差量 =====
+                let msgCachePainted = false;
+                let msgCachePaintedIds = new Set();
+                let msgCacheOldestAt = null;
+                try {
+                    if (window.MsgCache && typeof window.MsgCache.getRoom === 'function') {
+                        const mcAll = await window.MsgCache.getRoom(currentRoomCode);
+                        if (continuationToken || currentRoomCode !== roomAtStart) { isFetchingHistory = false; return; }
+                        if (Array.isArray(mcAll) && mcAll.length && !chatBox.children.length) {
+                            // 首屏最多铺 60 条（可调），剩余留给上拉分页
+                            const MSG_CACHE_PAINT_MAX = 60;
+                            const paintList = mcAll.slice(-MSG_CACHE_PAINT_MAX);
+                            // 逆序插入：最新→最旧逐条 insertAtTop，最终 DOM 顺序 = 旧→新
+                            for (let i = paintList.length - 1; i >= 0; i--) {
+                                const m = paintList[i];
+                                if (!m || m.id == null) continue;
+                                msgCachePaintedIds.add(String(m.id));
+                                appendMessageToUI(m.id, m.sender, m.content, false, m.created_at, m.media_url, m.media_type, true, true);
+                            }
+                            msgCachePainted = true;
+                            msgCacheOldestAt = paintList.length ? paintList[0].created_at : null;
+                            oldestLoadedAt = msgCacheOldestAt;               // 上拉分页从缓存最旧一条继续
+                            noMoreHistory = mcAll.length < FIRST_FETCH_LIMIT;
+                            if (!isSpeedMode) fetchAndApplyUserAvatars(paintList.map(m => m.sender));
+                            // 缓存已铺满界面：立刻收起加载提示，不再等网络（网络回来走 P2 只补差量）
+                            requestAnimationFrame(() => hideRoomLoading());
+                            chatBox.scrollTop = chatBox.scrollHeight;
+                        }
+                    }
+                } catch (e) { console.warn('[msgcache] 缓存首屏失败（不影响主流程）:', e && e.message); }
 
                 // 3.7.19：先用本地缓存画首屏（弱网/断网也有内容），网络结果回来再校正
                 let cachePaintedSig = '';
                 const cachedMsgs = await localCacheGet(LOCAL_CACHE_MSGS, currentRoomCode);
                 if (continuationToken || currentRoomCode !== roomAtStart) { isFetchingHistory = false; return; }
-                if (Array.isArray(cachedMsgs) && cachedMsgs.length && !chatBox.children.length) {
+                if (!msgCachePainted && Array.isArray(cachedMsgs) && cachedMsgs.length && !chatBox.children.length) {
                     const cachedFirst = firstScreenOf(cachedMsgs.slice().reverse());
                     if (cachedFirst.length) {
                         const painted = paintFirstScreen(chatBox, cachedFirst);
@@ -3050,6 +3103,9 @@
                     console.warn('[chat] 未查询到任何消息，房间:', currentRoomCode);
                     // 服务端确认没有消息：清掉该房本地缓存，避免下次冷启动还显示已删除的旧消息
                     localCacheSet(LOCAL_CACHE_MSGS, currentRoomCode, []);
+                    // 3.7.56：同步清 IndexedDB 消息缓存；若界面是缓存铺的，也清掉再走空态
+                    try { if (window.MsgCache) window.MsgCache.saveRoom(currentRoomCode, []); } catch (e) {}
+                    if (typeof msgCachePainted !== 'undefined' && msgCachePainted) chatBox.innerHTML = '';
                     if (!chatBox.children.length) {
                         if (isDmRoom(currentRoomCode)) {
                             // 私信的空态单独一套：这里是"确实没消息"，不是掉线
@@ -3078,6 +3134,26 @@
                 const firstScreen = firstScreenOf(recentData);
                 if (cachePaintedSig && messageListSig(firstScreen) === cachePaintedSig) {
                     // 本地缓存与线上首屏完全一致：不重绘，避免"闪一下重画"
+                } else if (msgCachePainted) {
+                    // 3.7.56 缓存优先：界面已由本地缓存铺好，网络结果按 id 去重后只补差量
+                    const seenIds = new Set(msgCachePaintedIds);
+                    const boundaryTs = msgCacheOldestAt ? (Date.parse(msgCacheOldestAt) || Infinity) : Infinity;
+                    let added = 0;
+                    for (let i = firstScreen.length - 1; i >= 0; i--) {   // firstScreen 最新在前 → 倒着补成 旧→新
+                        const m = firstScreen[i];
+                        if (!m || m.id == null) continue;
+                        const key = String(m.id);
+                        if (seenIds.has(key)) continue;
+                        seenIds.add(key);
+                        // 比界面最旧一条还旧（如服务端清过消息）→ 插顶；否则追加到底部
+                        const olderThanBoundary = boundaryTs !== Infinity && (Date.parse(m.created_at || '') || 0) < boundaryTs;
+                        appendMessageToUI(m.id, m.sender, m.content, false, m.created_at, m.media_url, m.media_type, !!olderThanBoundary, true);
+                        added++;
+                    }
+                    if (added) {
+                        chatBox.scrollTop = chatBox.scrollHeight;
+                        if (!isSpeedMode) fetchAndApplyUserAvatars(firstScreen.map(m => m.sender));
+                    }
                 } else {
                     const msgs = paintFirstScreen(chatBox, firstScreen);
                     oldestLoadedAt = msgs[0].created_at;
@@ -3089,6 +3165,8 @@
                 noMoreHistory = recentData.length < FIRST_FETCH_LIMIT && firstScreen.length === recentData.length;
                 // 3.7.19：把线上最近消息落本地，下次冷启动/断网直接用
                 localCacheSaveMessages(currentRoomCode, recentData);
+                // 3.7.56：覆盖写入 IndexedDB 消息缓存（200 条上限，超出丢最旧）
+                try { if (window.MsgCache) window.MsgCache.saveRoom(currentRoomCode, recentData); } catch (e) {}
                 // ====== 装饰：把已存在的 pending 申请渲染为可投票卡片 ======
                 await decorateHistoryJoinRequests();
             } else {
@@ -3101,6 +3179,34 @@
                     isFetchingHistory = false;
                     return;
                 }
+
+                // 3.7.56（可选优化）：更早的消息先查本地缓存，命中就直接补，不等网络
+                try {
+                    if (window.MsgCache && typeof window.MsgCache.getRoom === 'function') {
+                        const mcAll = await window.MsgCache.getRoom(currentRoomCode);
+                        if (continuationToken || currentRoomCode !== roomAtStart) { isFetchingHistory = false; return; }
+                        const boundaryTs = Date.parse(oldestLoadedAt || '');
+                        const olderCached = (mcAll || []).filter(m =>
+                            m && m.created_at && !isNaN(Date.parse(m.created_at)) &&
+                            (!isNaN(boundaryTs) && Date.parse(m.created_at) < boundaryTs));
+                        if (olderCached.length) {
+                            const prevScrollHeight = chatBox.scrollHeight;
+                            const prevScrollTop = chatBox.scrollTop;
+                            // 缓存升序（旧→新），插顶要按 新→旧 逐条插
+                            for (let i = olderCached.length - 1; i >= 0; i--) {
+                                const m = olderCached[i];
+                                if (chatBox.querySelector(`.msg-wrapper[data-msg-id="${m.id}"]`)) continue;
+                                appendMessageToUI(m.id, m.sender, m.content, false, m.created_at, m.media_url, m.media_type, true, true);
+                            }
+                            oldestLoadedAt = olderCached[0].created_at;
+                            const newScrollHeight = chatBox.scrollHeight;
+                            chatBox.scrollTop = newScrollHeight - prevScrollHeight + prevScrollTop;
+                            if (!isSpeedMode) refreshMessageAvatars();
+                            isFetchingHistory = false;
+                            return;   // 缓存耗尽后下一次滚动自动落回原网络分页
+                        }
+                    }
+                } catch (e) { /* 缓存失败 → 走原网络分页 */ }
 
                 const prevScrollHeight = chatBox.scrollHeight;
                 const prevScrollTop = chatBox.scrollTop;
@@ -3242,6 +3348,8 @@
                 if (existing) return;
                 // 3.7.19：实时新消息同步进本地缓存（断网重开也能看到最近 60 条）
                 localCacheSaveMessages(currentRoomCode, [payload.new]);
+                // 3.7.56：实时新消息同步进 IndexedDB 消息缓存（放在 sender 判断之前，自己发的消息也会入缓存）
+                try { if (window.MsgCache) window.MsgCache.append(currentRoomCode, payload.new); } catch (e) {}
                 if (payload.new.sender === mySender) {
                     const existingTemp = findTempMessage(payload.new.content, payload.new.created_at);
                     if (existingTemp && existingTemp.dataset.sending === 'true') {
@@ -3484,6 +3592,12 @@
                     lastKnownMessageId = data[data.length - 1].id;
                     // 3.7.19：轮询到的新消息同步进本地缓存
                     localCacheSaveMessages(roomAtStart, data);
+                    // 3.7.56：轮询到的新消息逐条追加进 IndexedDB 缓存（内部按 id 去重；反代模式实时关闭，靠这里兜住）
+                    try {
+                        if (window.MsgCache && Array.isArray(data)) {
+                            for (const pm of data) window.MsgCache.append(roomAtStart, pm);
+                        }
+                    } catch (e) {}
                 }
             } catch (e) {
                 // 退避：连续失败 3 次 → 30 秒不轮询，成功一次（见上面的清零）立刻回常态。
@@ -3735,6 +3849,16 @@
                 tempEl.dataset.sending = 'false';
                 const idx = messagesCache.findIndex(m => String(m.id) === tempId);
                 if (idx >= 0) messagesCache[idx].id = data.id;
+                // 3.7.56：拿到真实 id 立刻写缓存（temp_ 临时 id 不会被缓存）
+                try {
+                    if (window.MsgCache && currentRoomCode) {
+                        window.MsgCache.append(currentRoomCode, {
+                            id: data.id, room_code: currentRoomCode, sender: mySender,
+                            content: finalContent,
+                            media_url: url, media_type: type, created_at: now
+                        });
+                    }
+                } catch (e) {}
                 const statusEl = tempEl.querySelector('.msg-send-status');
                 if (statusEl) {
                     statusEl.className = 'msg-send-status sent';
@@ -4652,6 +4776,18 @@
                     tempEl.dataset.sending = 'false';
                     const idx = messagesCache.findIndex(m => String(m.id) === tempId);
                     if (idx >= 0) messagesCache[idx].id = data.id;
+                    // 3.7.56：拿到真实 id 立刻写缓存（temp_ 临时 id 不会被缓存）
+                    try {
+                        if (window.MsgCache && currentRoomCode) {
+                            window.MsgCache.append(currentRoomCode, {
+                                id: data.id, room_code: currentRoomCode, sender: mySender,
+                                content: finalContent,
+                                media_url: pendingMediaCopy ? pendingMediaCopy.url : null,
+                                media_type: pendingMediaCopy ? pendingMediaCopy.type : null,
+                                created_at: now
+                            });
+                        }
+                    } catch (e) {}
                     const statusEl = tempEl.querySelector('.msg-send-status');
                     if (statusEl) {
                         statusEl.className = 'msg-send-status sent';
@@ -7154,6 +7290,7 @@
         messagesCache = [];
         oldestLoadedAt = null;
         noMoreHistory = false;
+        try { if (window.MsgCache) window.MsgCache.clearAll(); } catch (e) {}
         showToast('本地聊天记录和缓存已清除。', 'success');
     };
 
