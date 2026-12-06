@@ -111,7 +111,7 @@
     try {
       var r = await act('drive-list', {});
       SOURCES = (r.files || []).filter(function (f) {
-        return /\.json$/i.test(f.file_name) || /json/.test(f.mime_type || '');
+        return /\.(json|gz)$/i.test(f.file_name) || /json|gzip/.test(f.mime_type || '');
       }).sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); });
       var opts = '<option value="">— 选择云盘里的微信导出文件 —</option>';
       SOURCES.forEach(function (f) {
@@ -152,7 +152,17 @@
       u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, (typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : '') + '/storage/v1');
       var resp = await fetch(u);
       if (!resp.ok) throw new Error('读取文件失败 (HTTP ' + resp.status + ')');
-      var json = await resp.json();
+      // 支持 gzip 压缩存档（.gz）：大文件压缩后才能过反代，下载后按魔数手动解压
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      var text;
+      if (buf[0] === 0x1f && buf[1] === 0x8b) {
+        if (typeof DecompressionStream === 'undefined') throw new Error('浏览器太旧不支持解压，请用新版 Chrome/Edge');
+        const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+        text = await new Response(stream).text();
+      } else {
+        text = new TextDecoder().decode(buf);
+      }
+      var json = JSON.parse(text);
       data = json;
       myWxid = json.wxid || '';
       parseJson(json);
