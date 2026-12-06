@@ -174,6 +174,22 @@
   }
 
   // 图片缩略图：走服务端签名，且把官方域名换成反代地址（国内可达）
+  /* 双路下载：先直连官方签名 URL（实测可达），失败/超时回退反代。
+     反代对 storage GET 响应会中断（2026-12-06 实测），不能只靠它。 */
+  async function fetchDriveBlob(signedUrl) {
+    const proxyUrl = String(signedUrl).replace(/^https:\/\/[^/]+\/storage\/v1/, STORAGE);
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(function () { ctl.abort(); }, 12000);
+      const r = await fetch(signedUrl, { signal: ctl.signal });
+      clearTimeout(t);
+      if (r.ok) return new Blob([await r.arrayBuffer()]);
+    } catch (e) { /* 回退反代 */ }
+    const r2 = await fetch(proxyUrl);
+    if (!r2.ok) throw new Error('HTTP ' + r2.status);
+    return new Blob([await r2.arrayBuffer()]);
+  }
+
   async function loadThumbs() {
     var els = Array.prototype.slice.call(document.querySelectorAll('#drive-list .drive-thumb[data-thumb]'));
     if (!els.length) return;
@@ -185,10 +201,15 @@
         var p = el.getAttribute('data-thumb');
         var u = r.urls[p];
         if (!u) return;
-        u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, STORAGE);
+        var proxy = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, STORAGE);
         var img = document.createElement('img');
-        img.src = u; img.alt = ''; img.loading = 'lazy';
-        img.onerror = function () { img.remove(); };
+        img.alt = ''; img.loading = 'lazy';
+        img.onerror = function () {
+          // 反代失败 → 换官方签名 URL 再试一次
+          if (img.dataset.fellBack !== '1') { img.dataset.fellBack = '1'; img.src = u; return; }
+          img.remove();
+        };
+        img.src = proxy;
         el.textContent = ''; el.appendChild(img);
       });
     } catch (e) { /* 缩略图失败不影响列表 */ }
@@ -284,10 +305,13 @@
       var r = await act('drive-download', { paths: [f.object_path] });
       var u = r && r.urls && r.urls[f.object_path];
       if (!u) throw new Error('下载地址获取失败');
-      u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, STORAGE);
+      // 双路下载成 blob 再触发保存，避开反代对大响应的中断
+      var blob = await fetchDriveBlob(u);
+      var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
-      a.href = u; a.download = f.file_name; a.target = '_blank';
+      a.href = url; a.download = f.file_name;
       document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
     } catch (e) { toast('下载失败：' + (e && e.message ? e.message : '请重试'), 'error'); }
   };
 
@@ -317,11 +341,13 @@
       var r = await act('drive-download', { paths: [f.object_path] });
       var u = r && r.urls && r.urls[f.object_path];
       if (!u) throw new Error('预览地址获取失败');
-      u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, STORAGE);
+      // 双路下载成 blob URL 给媒体元素，避开反代中断
+      var blob = await fetchDriveBlob(u);
+      var url = URL.createObjectURL(blob);
       var k = kindOf(f.file_name, f.mime_type);
-      if (k.k === 'image') body.innerHTML = '<img class="drive-preview-img" src="' + esc(u) + '" alt="预览">';
-      else if (k.k === 'audio') body.innerHTML = '<audio class="drive-preview-audio" controls src="' + esc(u) + '"></audio>';
-      else body.innerHTML = '<video class="drive-preview-video" controls src="' + esc(u) + '"></video>';
+      if (k.k === 'image') body.innerHTML = '<img class="drive-preview-img" src="' + url + '" alt="预览">';
+      else if (k.k === 'audio') body.innerHTML = '<audio class="drive-preview-audio" controls src="' + url + '"></audio>';
+      else body.innerHTML = '<video class="drive-preview-video" controls src="' + url + '"></video>';
     } catch (e) {
       body.innerHTML = '<div class="drive-preview-loading">预览失败：' + esc(e && e.message ? e.message : '请重试') + '</div>';
     }
@@ -332,6 +358,10 @@
     box.classList.remove('show');
     var body = byId('drive-preview-body'); if (body) body.innerHTML = '';
     var audio = body && body.querySelector('audio, video'); if (audio) audio.pause();
+    // 释放 blob URL
+    body && body.querySelectorAll('img[src^="blob:"], audio[src^="blob:"], video[src^="blob:"]').forEach(function (el) {
+      try { URL.revokeObjectURL(el.src); } catch (e) {}
+    });
   };
 
   /* ------------------------------ 聊天记录备份 ------------------------------ */

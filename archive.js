@@ -141,6 +141,24 @@
     selectSource(path);
   };
 
+  /* 双路下载：先直连官方签名 URL，失败/超时回退反代。
+     实测（2026-12-06）：本机直连 supabase.co 可达；Netlify 反代对 storage
+     GET 响应会中断（PUT 正常）。两种网络环境都覆盖。 */
+  async function fetchArchiveBlob(signedUrl) {
+    const proxyUrl = String(signedUrl).replace(/^https:\/\/[^/]+\/storage\/v1/,
+      (typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : '') + '/storage/v1');
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(function () { ctl.abort(); }, 12000);
+      const r = await fetch(signedUrl, { signal: ctl.signal });
+      clearTimeout(t);
+      if (r.ok) return new Uint8Array(await r.arrayBuffer());
+    } catch (e) { /* 直连失败，走反代 */ }
+    const r2 = await fetch(proxyUrl);
+    if (!r2.ok) throw new Error('读取文件失败 (HTTP ' + r2.status + ')');
+    return new Uint8Array(await r2.arrayBuffer());
+  }
+
   async function selectSource(path) {
     var list = byId('arc-room-list');
     if (list) list.innerHTML = '<div class="arc-loading">正在读取存档…</div>';
@@ -148,12 +166,8 @@
       var r = await act('drive-download', { paths: [path] });
       var u = r && r.urls && r.urls[path];
       if (!u) throw new Error('下载地址获取失败');
-      // 官方域名 → 反代域名（国内可达）
-      u = String(u).replace(/^https:\/\/[^/]+\/storage\/v1/, (typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : '') + '/storage/v1');
-      var resp = await fetch(u);
-      if (!resp.ok) throw new Error('读取文件失败 (HTTP ' + resp.status + ')');
-      // 支持 gzip 压缩存档（.gz）：大文件压缩后才能过反代，下载后按魔数手动解压
-      const buf = new Uint8Array(await resp.arrayBuffer());
+      const buf = await fetchArchiveBlob(u);
+      // 支持 gzip 压缩存档（.gz）：下载后按魔数手动解压
       var text;
       if (buf[0] === 0x1f && buf[1] === 0x8b) {
         if (typeof DecompressionStream === 'undefined') throw new Error('浏览器太旧不支持解压，请用新版 Chrome/Edge');
