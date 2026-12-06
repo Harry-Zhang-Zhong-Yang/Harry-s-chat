@@ -113,17 +113,16 @@
       SOURCES = (r.files || []).filter(function (f) {
         return /\.(json|gz)$/i.test(f.file_name) || /json|gzip/.test(f.mime_type || '');
       }).sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); });
-      var opts = '<option value="">— 选择云盘里的微信导出文件 —</option>';
+      var opts = '<option value="">— 选择存档文件 —</option>';
       SOURCES.forEach(function (f) {
         opts += '<option value="' + esc(f.object_path) + '">' + esc(f.file_name) + ' (' + (f.file_size / 1024).toFixed(0) + ' KB)</option>';
       });
       sel.innerHTML = opts;
-      // 记忆上次选择
+      // 自动加载：优先记忆的上次选择，否则取最新一份，直接展现会话与消息
       var last = localStorage.getItem('arc_last_source');
-      if (last && SOURCES.some(function (f) { return f.object_path === last; })) {
-        sel.value = last;
-        selectSource(last);
-      }
+      var pick = (last && SOURCES.some(function (f) { return f.object_path === last; })) ? last
+        : (SOURCES.length ? SOURCES[0].object_path : '');
+      if (pick) { sel.value = pick; selectSource(pick); }
     } catch (e) {
       sel.innerHTML = '<option value="">加载失败：' + esc(e && e.message || '请重试') + '</option>';
     }
@@ -248,6 +247,97 @@
     renderChatList();
   }
 
+  /* ---------------- XML 消息体渲染（表情 / 转发 / 引用 / 链接） ---------------- */
+  function parseXmlSafe(s) {
+    try { return new DOMParser().parseFromString(String(s), 'text/xml'); } catch (e) { return null; }
+  }
+  function httpsify(u) {
+    u = String(u || '').trim();
+    if (u.indexOf('http://') === 0) return 'https://' + u.slice(7);
+    return u;
+  }
+  function mediaTag(icon, label) {
+    return '<div class="arc-msg-media"><span class="arc-media-tag">' + icon + ' ' + label + '</span></div>';
+  }
+  // 动画表情：cdnurl 多为公开 CDN（http→https），直接显示
+  function renderSticker(xml) {
+    var doc = parseXmlSafe(xml);
+    var e = doc && doc.querySelector('emoji');
+    var u = e ? (e.getAttribute('cdnurl') || e.getAttribute('thumburl') || '') : '';
+    u = httpsify(u);
+    if (!u || u.indexOf('https://') !== 0) return mediaTag('😀', '表情');
+    return '<img class="arc-sticker" src="' + esc(u) + '" alt="表情" loading="lazy" ' +
+      'onerror="this.outerHTML=\'<span class=&quot;arc-media-tag&quot;>😀 表情</span>\'">';
+  }
+  // 合并转发聊天记录：recordinfo.datalist 里带完整内容，渲染成可展开的嵌套卡片
+  function renderForward(xml) {
+    var doc = parseXmlSafe(xml);
+    var rec = doc && (doc.querySelector('recordinfo') || doc.querySelector('recorditem > recordinfo'));
+    if (!rec) return mediaTag('💬', '转发聊天记录');
+    var title = '';
+    var app = doc.querySelector('appmsg');
+    if (app) { var t = app.querySelector('title'); if (t) title = t.textContent; }
+    var items = rec.querySelectorAll('dataitem');
+    var rows = '';
+    items.forEach(function (it) {
+      var dt = it.getAttribute('datatype') || '0';
+      var name = (it.querySelector('sourcename') || {}).textContent || '';
+      var time = (it.querySelector('sourcetime') || {}).textContent || '';
+      var desc = (it.querySelector('datadesc') || {}).textContent || '';
+      var head = httpsify((it.querySelector('sourceheadurl') || {}).textContent || '');
+      var bodyHtml = '';
+      if (dt === '1') bodyHtml = '<div class="arc-fw-text">' + esc(desc) + '</div>';
+      else if (dt === '2') bodyHtml = '<div class="arc-fw-pic">🖼 [图片]</div>';
+      else if (dt === '37' || dt === '47') bodyHtml = '<div class="arc-fw-pic">😀 [表情]</div>';
+      else if (dt === '4' || dt === '43') bodyHtml = '<div class="arc-fw-pic">🎬 [视频]</div>';
+      else if (desc) bodyHtml = '<div class="arc-fw-text">' + esc(desc.slice(0, 200)) + '</div>';
+      else bodyHtml = '<div class="arc-fw-pic">📎 [消息]</div>';
+      var av = head
+        ? '<img class="arc-fw-avatar" src="' + esc(head) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
+        : '<span class="arc-fw-avatar" style="background:' + grad(name) + ';color:#fff;">' + esc(String(name || '?').slice(0, 1)) + '</span>';
+      rows += '<div class="arc-fw-item">' + av +
+        '<div class="arc-fw-body"><div class="arc-fw-head"><b>' + esc(name) + '</b><time>' + esc(time) + '</time></div>' +
+        bodyHtml + '</div></div>';
+    });
+    var n = items.length;
+    return '<details class="arc-forward"><summary>💬 ' + esc(title || ('转发的聊天记录')) + '（' + n + ' 条）</summary>' +
+      '<div class="arc-fw-list">' + rows + '</div></details>';
+  }
+  // 引用消息：引用条 + 正文
+  function renderQuote(app) {
+    var ref = app.querySelector('refermsg');
+    var refName = ref && ref.querySelector('displayname') ? ref.querySelector('displayname').textContent : '';
+    var refType = ref && ref.querySelector('type') ? ref.querySelector('type').textContent : '';
+    var refRaw = ref && ref.querySelector('content') ? ref.querySelector('content').textContent : '';
+    var refDigest = '';
+    if (refRaw.indexOf('<') === 0) {
+      var d2 = parseXmlSafe(refRaw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      if (refType === '1' && d2 && d2.textContent) refDigest = d2.textContent.trim().slice(0, 60);
+      else refDigest = refType === '3' ? '[图片]' : refType === '34' ? '[语音]' : refType === '43' ? '[视频]' : refType === '47' ? '[表情]' : '[消息]';
+    } else {
+      refDigest = refRaw.replace(/\n/g, ' ').trim().slice(0, 60);
+    }
+    var title = app.querySelector('title') ? app.querySelector('title').textContent : '';
+    return '<div class="arc-quote"><div class="arc-quote-ref">↩ ' + esc(refName || '某人') + '：' + esc(refDigest) + '</div>' +
+      '<div class="arc-quote-body">' + esc(title) + '</div></div>';
+  }
+  // 通用 XML（文件/链接/公告/引用/转发）分派
+  function renderRich(xml, fallbackLabel) {
+    var doc = parseXmlSafe(xml);
+    var app = doc && doc.querySelector('appmsg');
+    if (!app) return mediaTag('📎', fallbackLabel || '卡片');
+    var type = app.querySelector('type') ? app.querySelector('type').textContent.trim() : '';
+    if (type === '19') return renderForward(new XMLSerializer().serializeToString(doc));
+    if (type === '57') return renderQuote(app);
+    var title = app.querySelector('title') ? app.querySelector('title').textContent.trim() : '';
+    var url = app.querySelector('url') ? app.querySelector('url').textContent.trim() : '';
+    var des = app.querySelector('des') ? app.querySelector('des').textContent.trim() : '';
+    if (type === '6') return '<div class="arc-filecard">📄 ' + esc(title || '文件') + '</div>';
+    if (type === '5' && url) return '<a class="arc-linkcard" href="' + esc(httpsify(url)) + '" target="_blank" rel="noopener">🔗 ' + esc(title || '链接') + (des ? '<small>' + esc(des.slice(0, 80)) + '</small>' : '') + '</a>';
+    if (title) return '<div class="arc-filecard">📎 ' + esc(title.slice(0, 100)) + '</div>';
+    return mediaTag('📎', fallbackLabel || '卡片');
+  }
+
   function renderMessages(msgs) {
     var box = byId('arc-messages');
     if (!box) return;
@@ -264,10 +354,16 @@
       }
       var mine = isMe(sender, m.sender_id);
       var body = '';
-      if (isImage(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🖼 图片</span></div>';
-      else if (isVoice(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🎙 语音</span></div>';
-      else if (isVideo(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">🎬 视频</span></div>';
-      else if (isSticker(m)) body = '<div class="arc-msg-media"><span class="arc-media-tag">😀 表情</span></div>';
+      if (isImage(m)) body = mediaTag('🖼', '图片');
+      else if (isVoice(m)) body = mediaTag('🎙', '语音');
+      else if (isVideo(m)) body = mediaTag('🎬', '视频');
+      else if (isSticker(m)) body = renderSticker(String(m.content || ''));
+      else if (String(m.content || '').indexOf('<') === 0 || /文件|链接|卡片/.test(String(m.type || ''))) {
+        var s = String(m.content || '');
+        var nl = s.indexOf('\n');
+        if (nl > 0 && /^[A-Za-z0-9_@-]{4,60}$/.test(s.slice(0, nl))) s = s.slice(nl + 1);
+        body = renderRich(s, '卡片');
+      }
       else body = '<div class="arc-msg-text">' + esc(cleanContent(m)) + '</div>';
 
       html += '<div class="arc-msg-row ' + (mine ? 'mine' : 'other') + '">' +

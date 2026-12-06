@@ -741,12 +741,12 @@
     <!-- 分区二：微信消息存档（微信 PC 式：左会话列表 + 右消息气泡） -->
     <div class="drive-pane" id="drive-pane-chats" style="display:none;">
         <div class="arc-sourcebar">
-            <span>📂 存档文件：</span>
+            <span>📂 存档：</span>
             <select id="arc-source-select" onchange="window.arcSelectSource(this.value)">
-                <option value="">— 选择云盘里的微信导出文件 —</option>
+                <option value="">加载中…</option>
             </select>
-            <button class="arc-upload-btn" onclick="window.arcUploadTrigger()" title="上传微信导出的 JSON 到云盘">＋ 上传导出文件</button>
-            <span class="arc-source-hint">用「聊天导出工具」导出的 JSON，上传后在这里查看</span>
+            <button class="arc-upload-btn" onclick="window.arcUploadTrigger()" title="上传微信导出的 JSON 到云盘">＋ 导入新存档</button>
+            <span class="arc-source-hint">打开自动加载最新存档 · 点会话直接看消息 · 表情/转发记录可展开</span>
         </div>
         <div class="arc-wrap">
             <aside class="arc-sidebar">
