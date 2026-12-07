@@ -2857,3 +2857,206 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
   .arc-msg-row { max-width:92%; }
 }
 
+/* ==========================================================================
+   3.7.64 · 视觉收敛：去 AI 味（纯追加覆盖，不改任何既有选择器 / JS 钩子）
+   设计决策：
+   1) 影子只留两档 —— --shadow-ui-v1（轻升，卡片常驻）/ --shadow-ui-v2（重升，浮层）。
+      全站原 shadow-1/2/3/4 混用六种阴影，收敛后浮层类改吃 v2，卡片类改吃 v1。
+   2) 毛玻璃只保留在「顶栏 / 输入区 / 侧栏 / 弹窗」这四处导航性表面；
+      房间卡片、消息气泡取消 backdrop-filter（低端机省一次合成，观感从"全糊"回到"纸面"）。
+   3) 光斑降噪：主背景仅保留单个 4% 强度的中性光斑（浅色），去掉三色彩色光斑与 22s
+      aurora 漂移；云盘 hero 网格光晕改 6% 点阵、去掉 9s 漂浮与流光扫过。
+   4) 微交互：主按钮 hover 从「悬浮上移」改为「按下的反方向」——hover 只加深/收影，
+      active 才 translateY(1px) + 阴影收缩（真实按压感）；消息入场收敛为 fade + 2px，
+      120ms 内；云盘卡片依次浮现改 90ms 淡入、取消 12 项延时表。
+   5) 圆角收敛：弹窗级 16px、卡片级 12px、小件 8px，登录表单项 10px 以内。
+   6) 空状态/加载：spinner 统一为「细圈 + 极小步进」，保持 0.7s 自转（并发加载刚需，
+      不做停止态），云盘空态图标收敛为 34px。
+   7) 排版：正文行高统一 1.6；系统消息、sender-name 等次要文字收敛为 12px；
+      drive / settings / auth 的字号权重收敛。
+   8) prefers-reduced-motion：全站动画/过渡归零（含 drive 系），保留原文件仅主题 a
+      生效的旧规则，这里做全局兜底。
+   ========================================================================== */
+
+:root {
+  --shadow-ui-v1: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 8px rgba(16, 24, 40, 0.05);
+  --shadow-ui-v2: 0 4px 12px rgba(16, 24, 40, 0.08), 0 12px 32px rgba(16, 24, 40, 0.13);
+  --drive-accent-muted: color-mix(in srgb, var(--drive-accent, #6366f1) 12%, transparent);
+}
+
+/* ---- 1) 阴影收敛：浮层类统一吃 v2（弹窗 / 菜单 / 提示 / 预览） ---- */
+.modal-content,
+.extn-modal-card,
+.auth-card,
+.admin-login-card,
+.apply-card,
+.context-menu,
+#mention-popup,
+.drive-preview-card,
+.game-select-inner,
+#emoji-panel,
+.message-selection-bar,
+.voice-recording-card {
+  box-shadow: var(--shadow-ui-v2) !important;
+}
+
+/* ---- 1b) 卡片类统一吃 v1（列表项 / 信息卡 / 文件卡，不再叠 3 层） ---- */
+.mrv-item,
+.mrv-me-card,
+.mrv-menu,
+.sidebar-room-item,
+.join-request-card,
+.drive-card,
+.drive-row,
+.extn-channel-card,
+.settings-section,
+.gsp-account,
+.arc-wrap,
+.arc-sourcebar,
+.drive-quota {
+  box-shadow: var(--shadow-ui-v1) !important;
+}
+
+/* ---- 2) 毛玻璃降载：只保留导航性表面；房间卡片与列表卡取消模糊 ---- */
+.modal-content,
+.extn-modal-card,
+.auth-card,
+.admin-login-card,
+.apply-card,
+.context-menu,
+#mention-popup,
+.drive-preview-card,
+.game-select-inner,
+#emoji-panel {
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  backdrop-filter: blur(16px) saturate(1.1);
+}
+.mrv-item,
+.mrv-me-card,
+.mrv-menu,
+.sidebar-room-item,
+.msg-wrapper.left .msg-content,
+.msg-wrapper.right .msg-content {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ---- 3) 背景光斑降噪：浅色下仅保留单个中性光斑，关掉三色光斑与漂移 ---- */
+#chat-bg::after {
+  animation: none !important;
+}
+:root[data-theme="a"]:not([data-theme="b"]) #chat-bg::after {
+  background:
+    radial-gradient(46% 42% at 78% -6%, rgba(16, 24, 40, 0.035), transparent 68%),
+    radial-gradient(40% 38% at 12% 110%, rgba(16, 24, 40, 0.028), transparent 65%);
+  filter: blur(18px);
+}
+:root[data-theme="a"] .auth-overlay::before { animation: none; background: none; }
+:root[data-theme="a"] .auth-overlay {
+  background:
+    radial-gradient(52% 44% at 82% -8%, rgba(16, 24, 40, 0.028), transparent 66%),
+    var(--app-bg);
+}
+:root[data-theme="b"] .auth-overlay::before,
+:root[data-theme="b"] #chat-bg::after { animation: none !important; }
+
+/* ---- 4a) 主按钮：hover 收影加深，active 按压下沉 1px + 阴影收缩 ---- */
+.auth-btn,
+.drive-upload-btn,
+.mrv-add button,
+#join-room-modal .jr-primary,
+.sidebar-add,
+.mrv-plus,
+.apply-card button.apply-reapply {
+  transition: transform 0.1s ease, box-shadow 0.14s ease, filter 0.14s ease !important;
+}
+.auth-btn:hover,
+.drive-upload-btn:hover {
+  transform: none !important;
+  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.18) !important;
+  filter: brightness(0.97);
+}
+.auth-btn:active,
+.drive-upload-btn:active,
+.mrv-add button:active,
+#join-room-modal .jr-primary:active,
+.sidebar-add:active,
+.mrv-plus:active,
+.apply-card button.apply-reapply:active {
+  transform: translateY(1px) !important;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12) !important;
+  filter: brightness(0.94) !important;
+}
+
+/* ---- 4b) 消息入场：fade + 2px，120ms 内；时间分隔 & 系统消息内敛 ---- */
+.msg-wrapper { animation: msgIn164 0.12s ease-out; }
+@keyframes msgIn164 {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.message-time-divider {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--chip-bg);
+  border-radius: 999px;
+  padding: 3px 11px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ---- 5) 圆角收敛 ---- */
+.drive-hero { border-radius: 16px; }
+.drive-card { border-radius: 12px; }
+.drive-row { border-radius: 12px; }
+.drive-dropzone { border-radius: 12px; }
+.file-card { border-radius: 12px; }
+.extn-channel-card { border-radius: 12px; }
+.auth-input { border-radius: 10px; }
+.auth-btn { border-radius: 10px; }
+
+/* ---- 6) 空状态 / 加载 ---- */
+.drive-empty { padding: 44px 14px; }
+.drive-empty-icon { font-size: 34px; margin-bottom: 8px; }
+.drive-empty-sub { color: var(--muted); }
+.loading-spinner {
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--line);
+  border-top-color: var(--btn-color);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* ---- 7) 排版 ---- */
+.system-msg-card { line-height: 1.6; }
+.drive-card-info b { font-weight: 600; }
+.drive-row-name b { font-weight: 600; }
+.settings-header h3 { font-weight: 700; }
+
+/* ---- 8) 浮动动效关闭（云盘） ---- */
+.drive-hero::after,
+.drive-quota-fill::after,
+.drive-drop-icon,
+.drive-dropzone::before {
+  animation: none !important;
+}
+.drive-hero::before { opacity: 0.1; }
+.drive-list.grid .drive-card { animation: driveCardIn164 0.09s ease-out both; }
+@keyframes driveCardIn164 {
+  from { opacity: 0.4; transform: translateY(2px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ---- 9) 全站 reduced-motion 兜底 ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .msg-wrapper { animation: none !important; }
+  .drive-list.grid .drive-card { animation: none !important; }
+  .drive-hero, .drive-dropzone { transition: none !important; }
+}
+
