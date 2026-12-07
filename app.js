@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.60";
+    const CHAT_APP_VERSION = "3.7.61";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -2388,7 +2388,20 @@
             document.getElementById('login-area').style.display = 'none';
             showRoomLoading();
             setRoomTitle(currentRoomCode);
-            await ensureMembership(currentRoomCode, mySender);
+            // 3.7.61：切房必须先清空旧房间的消息，否则：
+            //   ① 缓存分支的条件（!chatBox.children.length）永不成立 → 本地缓存等于白写，每次都干等网络；
+            //   ② 旧房间的消息还挂在界面上，新消息到达前看到的是串房内容。
+            if (!continuationToken) {
+                const chatBoxEl = document.getElementById('chat-box');
+                if (chatBoxEl) chatBoxEl.innerHTML = '';
+                messagesCache = [];
+                oldestLoadedAt = null;
+                noMoreHistory = false;
+                isFetchingHistory = false;
+            }
+            // 3.7.61：成员写入不挡进房（原来 await 在前面，弱网点房间要等一两秒才有反应）。
+            // 成员身份只是"能不能进房"的资格校验，房间页面先出来、资格后补。
+            ensureMembership(currentRoomCode, mySender).catch(e => console.warn('[members] ensure failed:', e));
             await actuallyEnterRoom(prevRoomCode);
             refreshAiNames(); // 不阻塞进房
         } catch (e) {
@@ -2931,8 +2944,15 @@
     async function actuallyEnterRoom(previousRoomCode = '') {
         // 此函数复用 joinRoom 后半段（消息加载 + realtime）
         try {
+            // 3.7.61：进房前先声明贴底目标 + 绑定滚动监听（监听是幂等的，只绑一次）
+            if (typeof ScrollCtl !== 'undefined') {
+                ScrollCtl.bindScroll();
+                ScrollCtl.stickToBottom(2500);
+            }
             await loadHistory(true);
             hideRoomLoading();
+            // 3.7.61：历史铺完后再贴一次底（此时 DOM 高度才最终）
+            if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(2500);
             if (isDesktopLayout()) renderRoomSidebar(); // 进入房间后刷新左侧栏（高亮当前房间）
             renderAiMembersBar(); // 房间内 AI 成员条（"圆桌"可见形态）
             logJoinRoom('manual');
@@ -3040,7 +3060,9 @@
             }
         });
         chatBox.style.display = prevChatDisplay;
-        chatBox.scrollTop = chatBox.scrollHeight;
+        // 3.7.61：统一贴底（图片异步加载完还会再补一次，见 ScrollCtl）
+        if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1500);
+        else chatBox.scrollTop = chatBox.scrollHeight;
         return msgs;
     }
     function messageListSig(list) { return (list || []).map(m => String(m.id)).join('|'); }
@@ -3106,7 +3128,9 @@
                             if (!isSpeedMode) fetchAndApplyUserAvatars(paintList.map(m => m.sender));
                             // 缓存已铺满界面：立刻收起加载提示，不再等网络（网络回来走 P2 只补差量）
                             requestAnimationFrame(() => hideRoomLoading());
-                            chatBox.scrollTop = chatBox.scrollHeight;
+                            // 3.7.61：统一贴底（缓存 60 条 + 图片异步加载）
+                            if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1800);
+                            else chatBox.scrollTop = chatBox.scrollHeight;
                         }
                     }
                 } catch (e) { console.warn('[msgcache] 缓存首屏失败（不影响主流程）:', e && e.message); }
@@ -3226,7 +3250,9 @@
                         added++;
                     }
                     if (added) {
-                        chatBox.scrollTop = chatBox.scrollHeight;
+                        // 3.7.61：补差量后统一贴底（图片还没加载完，ScrollCtl 会再补偿）
+                        if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1200);
+                        else chatBox.scrollTop = chatBox.scrollHeight;
                         if (!isSpeedMode) fetchAndApplyUserAvatars(firstScreen.map(m => m.sender));
                     }
                 } else {
@@ -3734,7 +3760,9 @@
         el.className = 'system-message';
         el.innerText = text;
         chatBox.appendChild(el);
-        chatBox.scrollTop = chatBox.scrollHeight;
+        // 3.7.61：系统消息也要贴底（用户可能正在底部等新消息）
+        if (typeof ScrollCtl !== 'undefined') ScrollCtl.onContentGrow();
+        else chatBox.scrollTop = chatBox.scrollHeight;
         return el;
     }
 
@@ -3912,6 +3940,8 @@
         }
         requestAnimationFrame(scrollToBottomInstant);
         [50, 150, 300].forEach((d) => setTimeout(scrollToBottomInstant, d));
+        // 3.7.61：自己发的消息必须贴底（不受"用户上滑"限制），持续到内容稳定
+        if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1500);
         try {
             const result = await callServerAction(null, 'send-message', {
                 session: dmSession(), room_code: currentRoomCode, content: finalContent,
@@ -4159,6 +4189,8 @@
         chatBox.appendChild(div);
         requestAnimationFrame(scrollToBottomInstant);
         [50, 150].forEach((d) => setTimeout(scrollToBottomInstant, d));
+        // 3.7.61：上传占位符也要贴底
+        if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1200);
         return div;
     }
 
@@ -4822,6 +4854,8 @@
 
         requestAnimationFrame(scrollToBottomInstant);
         [50, 150, 300].forEach((delay) => setTimeout(scrollToBottomInstant, delay));
+        // 3.7.61：发送消息后统一贴底
+        if (typeof ScrollCtl !== 'undefined') ScrollCtl.stickToBottom(1500);
 
         try {
             let data = null;
@@ -5305,6 +5339,8 @@
             wrapper.innerHTML = `<div class="system-msg-card">${content}</div>`;
             chatBox.appendChild(wrapper);
             if (isNew) requestAnimationFrame(scrollToBottomInstant);
+            // 3.7.61：新消息进来：贴底状态下才跟随（用户正在翻历史时不打扰）
+            if (isNew && typeof ScrollCtl !== 'undefined') ScrollCtl.onContentGrow();
             return;
         }
         wrapper.className = `msg-wrapper ${sender === mySender ? 'right' : 'left'}`;
@@ -5377,7 +5413,11 @@
                                 __img.className = 'msg-img';
                                 __img.style.cssText = 'grid-area:1/1;';
                                 __img.alt = '图片消息';
-                                __img.onload = function() { this.previousElementSibling.remove(); };
+                                __img.onload = function() {
+                                    this.previousElementSibling.remove();
+                                    // 3.7.61：图片加载完气泡变高 → 贴底状态下补偿滚动位置
+                                    if (typeof ScrollCtl !== 'undefined' && ScrollCtl.markMediaLoaded) ScrollCtl.markMediaLoaded(this);
+                                };
                                 __img.onerror = function() { this.previousElementSibling.innerHTML = '图片加载失败<br><span style=font-size:11px>请检查网络或图片链接</span>'; this.previousElementSibling.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:10px;grid-area:1/1;width:100%;height:180px;border-radius:8px;background:var(--chip-bg);margin-top:5px;'; };
                                 __wrapper.appendChild(__placeholder);
                                 __wrapper.appendChild(__img);
@@ -5723,6 +5763,124 @@
         if (!chatBox) return;
         chatBox.scrollTop = chatBox.scrollHeight;
     }
+
+    /* ============================================================
+     * 3.7.61 统一贴底控制器（解决"切房/发消息后没跳到最底部"）
+     * ------------------------------------------------------------
+     * 病根（三条，都在这里收口）：
+     *  1) 置底时机太早：chatBox.scrollTop = scrollHeight 执行时，
+     *     消息气泡里的 <img> 还没加载完 → 图片撑高后 scrollHeight 变大，
+     *     视口相对上移 → 用户看到"没到底"。
+     *  2) 只置底一次：appendMessageToUI 是逐条异步追加的，
+     *     后追加的消息把高度撑高，没人再置一次底。
+     *  3) 用户主动上滑时被强行拉回：正在翻历史消息，却因为新消息进来
+     *     被拽到底部。
+     *
+     * 做法：粘底状态机 + 图片加载补偿 + 观察器兜底。
+     *   stickToBottom()  声明"接下来要贴底"，连续几帧 + 一段时间内保持贴底。
+     *   releaseStick()    用户主动上滑 → 解除贴底，不再被拉回。
+     *   onContentGrow()  内容变高时，若仍处于贴底状态则补偿 scrollTop。
+     * ============================================================ */
+    const ScrollCtl = (() => {
+        const BOTTOM_EPS = 80;          // 距底多少像素内算"贴着底"
+        let stick = false;              // 是否强制贴底
+        let stickUntil = 0;             // 贴底截止时间戳
+        let userScrolledUp = false;     // 用户主动上滑标记
+        let releaseTimer = null;
+        let ro = null;                  // ResizeObserver（观察内容高度变化）
+        let lastHeight = 0;
+
+        function box() { return document.getElementById('chat-box'); }
+
+        function isNearBottom(el) {
+            if (!el) return true;
+            return (el.scrollHeight - el.scrollTop - el.clientHeight) <= BOTTOM_EPS;
+        }
+
+        /** 贴底：在接下来的若干帧内保持底部位置 */
+        function stickToBottom(duration = 1200) {
+            stick = true;
+            userScrolledUp = false;
+            stickUntil = Date.now() + duration;
+            const el = box();
+            if (!el) return;
+            // 立即 + 双 rAF（等布局完成）+ 延时兜底
+            el.scrollTop = el.scrollHeight;
+            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
+            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
+            clearTimeout(releaseTimer);
+            releaseTimer = setTimeout(() => {
+                // 贴底窗口到期：若用户没自己上滑，仍然保持底部
+                if (stick && isNearBottom(el)) stick = false;
+                else if (!userScrolledUp) stick = false;
+            }, duration);
+        }
+
+        /** 解除贴底（用户主动往上翻历史） */
+        function releaseStick() {
+            stick = false;
+            userScrolledUp = true;
+        }
+
+        /** 内容变高：贴底状态下补偿 scrollTop，保持视觉位置不跳 */
+        function onContentGrow() {
+            const el = box();
+            if (!el) return;
+            if (stick || (Date.now() < stickUntil && !userScrolledUp)) {
+                el.scrollTop = el.scrollHeight;
+            }
+        }
+
+        /** 元素高度变化观察：图片加载完成撑高气泡时自动贴底 */
+        function observe() {
+            const el = box();
+            if (!el) return;
+            if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; }
+            if (typeof ResizeObserver === 'undefined') return;
+            ro = new ResizeObserver(() => {
+                const h = el.scrollHeight;
+                const grew = h - lastHeight;
+                lastHeight = h;
+                if (grew > 0) onContentGrow();
+            });
+            ro.observe(el);
+        }
+
+        /** 绑定滚动监听：用户主动上滑 → 解除贴底 */
+        function bindScroll() {
+            const el = box();
+            if (!el || el.dataset.scrollBound === '1') return;
+            el.dataset.scrollBound = '1';
+            let lastTop = el.scrollTop;
+            el.addEventListener('scroll', () => {
+                const top = el.scrollTop;
+                const delta = top - lastTop;
+                lastTop = top;
+                // 向上滑 → 解除贴底；向下滑且已到底 → 恢复贴底
+                if (delta < -4) {
+                    releaseStick();
+                } else if (isNearBottom(el)) {
+                    stick = false;
+                    userScrolledUp = false;
+                }
+            }, { passive: true });
+            observe();
+        }
+
+        /** 图片加载完成后贴底（消息气泡里的图是异步的） */
+        function markMediaLoaded(el) {
+            const b = box();
+            if (!b) return;
+            const wasBottom = stick || isNearBottom(b);
+            if (!wasBottom) return;
+            requestAnimationFrame(() => { if (stick || isNearBottom(b)) b.scrollTop = b.scrollHeight; });
+        }
+
+        return { stickToBottom, releaseStick, onContentGrow, bindScroll, markMediaLoaded, isNearBottom };
+    })();
+
+    // 切房/进房时统一走它置底（替代散落各处的 scrollTop = scrollHeight）
+    window.stickChatToBottom = function (duration) { ScrollCtl.stickToBottom(duration); };
 
     function handleLongPress(element) {
         // Deprecated: long press now shows context menu. Keep for compatibility.
