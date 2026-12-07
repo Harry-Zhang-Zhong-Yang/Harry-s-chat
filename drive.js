@@ -380,41 +380,6 @@
     });
   };
 
-  /* ------------------------------ 聊天记录备份 ------------------------------ */
-  window.driveBackupChats = async function () {
-    toast('正在导出聊天记录…');
-    try {
-      if (typeof supabaseClient === 'undefined' || !supabaseClient) throw new Error('数据库未就绪');
-      var all = [], from = 0, step = 1000;
-      while (true) {
-        var q = await supabaseClient.from('messages')
-          .select('id,room_code,sender,content,media_url,media_type,created_at')
-          .order('id', { ascending: true }).range(from, from + step - 1);
-        if (q.error) throw new Error(q.error.message);
-        var rows = q.data || [];
-        all = all.concat(rows);
-        if (rows.length < step) break;
-        from += step;
-        if (from > 100000) break;
-      }
-      var payload = {
-        exported_at: new Date().toISOString(),
-        source: 'harry-s-chat',
-        count: all.length,
-        messages: all
-      };
-      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      var d = new Date();
-      var stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
-        '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-      var file = new File([blob], '聊天记录备份_' + stamp + '.json', { type: 'application/json' });
-      await driveUploadFiles([file]);
-      toast('聊天记录备份完成：' + all.length + ' 条');
-    } catch (e) {
-      toast('备份失败：' + (e && e.message ? e.message : '请重试'), 'error');
-    }
-  };
-
   /* ------------------------------ 拖拽上传 ------------------------------ */
   var dropBound = false;
   function bindDropZone() {

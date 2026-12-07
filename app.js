@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.64";
+    const CHAT_APP_VERSION = "3.7.65";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -288,7 +288,6 @@
 
     // 本地消息缓存（用于导出）
     let messagesCache = [];
-    let isLeavingRoom = false;
 
     function isRealMobileDevice() {
         const ua = navigator.userAgent || '';
@@ -608,9 +607,6 @@
 
         return { stickToBottom, releaseStick, onContentGrow, bindScroll, markMediaLoaded, isNearBottom };
     })();
-
-    // 切房/进房时统一走它置底（替代散落各处的 scrollTop = scrollHeight）
-    window.stickChatToBottom = function (duration) { ScrollCtl.stickToBottom(duration); };
 
     /* 侧栏/手机列表的"最新一条"：
      * 私信房 dm_ 的 messages 对匿名读全封（RLS），直连永远返回 0 条，
@@ -5376,14 +5372,6 @@
         </span>`;
     }
 
-    window.toggleVoiceTranscript = function(event, button) {
-        event.stopPropagation();
-        const transcript = button.nextElementSibling;
-        if (!transcript) return;
-        const visible = transcript.classList.toggle('visible');
-        button.innerText = visible ? '收起文字' : '转文字';
-    };
-
     function toggleVoiceTranscriptForMessage(wrapper) {
         const transcript = wrapper.querySelector('.voice-transcript');
         if (!transcript) {
@@ -5906,12 +5894,6 @@
      *   releaseStick()    用户主动上滑 → 解除贴底，不再被拉回。
      *   onContentGrow()  内容变高时，若仍处于贴底状态则补偿 scrollTop。
      * ============================================================ */
-    function handleLongPress(element) {
-        // Deprecated: long press now shows context menu. Keep for compatibility.
-        const rect = element.getBoundingClientRect();
-        showContextMenu(rect.left + 20, rect.top + 20, element.dataset.msgId, element);
-    }
-
     function clearSelectionOnOutsideClick(event) {
         const toolbar = ensureSelectionToolbar();
         if (!selectionMode) return;
@@ -7602,7 +7584,6 @@
             window.joinRoom(currentRoomCode);
             return;
         }
-        isLeavingRoom = true;
         if (roomSubscription) { roomSubscription.unsubscribe(); roomSubscription = null; }
         stopPolling(true);
         presenceActive = false;
@@ -7637,8 +7618,7 @@
         return isIOS() || isAndroid();
     }
 
-    // 输入事件：发送 typing 通知 并发送消息
-    let typingTimeout = null;
+    // 输入事件：发送消息
     const msgInput = document.getElementById('message-input');
 
     // ===== @提及补全 =====
@@ -7733,7 +7713,6 @@
     }
 
     msgInput.addEventListener('input', (e) => {
-        sendTypingNotification();
         updateMentionPopup();
         const box = document.getElementById('chat-box');
         // 输入框长高会把聊天区压窄：先记是否贴底，长高后贴回去，否则最新那条被输入框盖住。
@@ -7770,12 +7749,6 @@
             });
             }
         });
-
-    // 发送 typing 通知（短时广播）
-    function sendTypingNotification() {
-        // 在线人数已取代顶部的正在输入提示，保留函数避免旧事件处理器报错。
-        return;
-    }
 
     // 订阅 broadcast typing：AI 在打字时显示「正在输入…」
     let typingIndicatorTimer = null;
