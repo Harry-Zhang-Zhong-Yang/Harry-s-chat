@@ -1,4 +1,4 @@
-const CACHE_NAME = 'harrys-chat-v137';
+const CACHE_NAME = 'harrys-chat-v138';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
@@ -6,6 +6,8 @@ const STATIC_ASSETS = [
     '/app.js',
     '/supabase.min.js',
     '/manifest.json',
+    '/icon-192.png',
+    '/icon-512.png',
     '/game.js',
     '/agario.js',
     '/gamehub.js',
