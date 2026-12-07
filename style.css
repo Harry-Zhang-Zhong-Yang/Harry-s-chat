@@ -2290,9 +2290,10 @@
         pointer-events: none;
     }
 }
+/* 3.7.59：hover 改灰调——原来 var(--chip-bg) 比卡片底色更白，悬停时整卡"变白"很突兀 */
 :root[data-theme="a"] .mrv-item:hover,
 :root[data-theme="a"] .sidebar-room-item:hover {
-    background: var(--chip-bg);
+    background: rgba(16, 24, 40, 0.05);
     border-color: var(--surface-border);
 }
 :root[data-theme="a"] .mrv-plus,
@@ -2516,7 +2517,7 @@
 :root[data-theme="b"] .sidebar-add { box-shadow: 0 10px 24px rgba(99,102,241,0.24); }
 :root[data-theme="b"] .admin-nav-item.active { box-shadow: 0 10px 22px rgba(99,102,241,0.24); }
 :root[data-theme="b"] .mrv-item:hover,
-:root[data-theme="b"] .sidebar-room-item:hover { background: var(--chip-bg); border-color: var(--surface-border); }
+:root[data-theme="b"] .sidebar-room-item:hover { background: rgba(16, 24, 40, 0.05); border-color: var(--surface-border); }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     :root[data-theme="b"] .auth-card {

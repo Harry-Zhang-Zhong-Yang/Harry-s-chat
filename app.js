@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.59";
+    const CHAT_APP_VERSION = "3.7.60";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -855,20 +855,26 @@
             // 并把签名清空，保证 mouseleave 后的那次渲染能把顺序补摆正。
             const ref = listEl.children[idx] || null;
             if (el !== ref) {
-                let hovered = false;
-                try { hovered = listEl.matches(':hover'); } catch (e) { hovered = false; }
-                if (hovered) {
-                    if (!sidebarHoverFrozen) {
-                        sidebarHoverFrozen = true;
-                        listEl.addEventListener('mouseleave', () => {
-                            sidebarHoverFrozen = false;
-                            renderSidebarList();
-                        }, { once: true });
+                if (!el.isConnected) {
+                    // 新节点：插入不会 detach 任何已在 DOM 的节点，不受 hover 冻结
+                    // （旧逻辑把新节点也拦下 → 冻结期间新房间永远不出现）
+                    listEl.insertBefore(el, ref);
+                } else {
+                    let hovered = false;
+                    try { hovered = listEl.matches(':hover'); } catch (e) { hovered = false; }
+                    if (hovered) {
+                        if (!sidebarHoverFrozen) {
+                            sidebarHoverFrozen = true;
+                            listEl.addEventListener('mouseleave', () => {
+                                sidebarHoverFrozen = false;
+                                renderSidebarList();
+                            }, { once: true });
+                        }
+                        sidebarLastSignature = '';   // 顺序没摆正，签名作废，离开后强制重排
+                        return;                      // 跳过本次移动；文字与高亮已更新，离开后统一插入
                     }
-                    sidebarLastSignature = '';   // 顺序没摆正，签名作废，离开后强制重排
-                    return;                      // 跳过本次移动；新节点留在原地，离开后统一插入
+                    listEl.insertBefore(el, ref);
                 }
-                listEl.insertBefore(el, ref);
             }
         });
     }
@@ -1382,7 +1388,11 @@
         return `${p.y}/${p.mo}/${p.da}`;
     }
 
-    /** 手机端房间行渲染（3.7.19 抽成独立函数，缓存快照与网络结果共用一份画法） */
+    /** 手机端房间行渲染（3.7.19 抽成独立函数，缓存快照与网络结果共用一份画法）
+     *  3.7.59：从 innerHTML 全量重绘改成 keyed diff（按 room_code 复用节点）。
+     *  旧实现每 15 秒静默刷新 / 后台预览补齐都会整列 innerHTML 替换——
+     *  鼠标悬停时列表被整体换掉，hover 高亮丢失、卡片背景过渡重播，
+     *  用户看到的就是"悬停时房间变白/闪没了"。现在只更新变化的节点。 */
     function paintMobileRoomRows(listEl, codes, nameMap, joinedAt, latest) {
         // 排序：有消息的按最新消息时间倒序；没消息的按加入时间倒序排在后面
         const sorted = (codes || []).slice().sort((a, b) => {
@@ -1395,22 +1405,87 @@
             // 兜底键：时间完全相同也永远同一顺序，避免列表无新消息时上下跳。
             return String(a).localeCompare(String(b));
         });
-        const html = sorted.map(c => {
+        const items = sorted.map(c => {
             const m = latest[c];
             const displayName = roomDisplayName(c, nameMap[c]);
             const preview = m ? `${m.sender}: ${mrvPreviewText(m)}` : `房间 ${displayName}`;
-            const time = m ? mrvFmtTime(m.created_at) : '';
-            return `
-                <div class="mrv-item" onclick="window.mrvEnter('${escapeHtml(c).replace(/'/g, '&#39;')}')">
-                    <span class="mrv-badge" style="background:${hashGradient(c)}">${escapeHtml(displayName.slice(0, 1).toUpperCase())}</span>
-                    <span class="mrv-item-text"><b>${escapeHtml(displayName)}</b><small>${escapeHtml(preview)}</small></span>
-                    ${time ? `<span class="mrv-item-time">${time}</span>` : ''}
-                </div>`;
-        }).join('');
-        // 数据没变化就不重绘（避免刷新时闪烁）
-        if (listEl.dataset.ready && listEl.dataset.sig === html) return;
-        listEl.dataset.sig = html;
-        listEl.innerHTML = html;
+            return {
+                code: c,
+                name: displayName,
+                preview,
+                time: m ? mrvFmtTime(m.created_at) : '',
+                active: c === currentRoomCode
+            };
+        });
+        // 内容签名：显示结果没变就一个节点都不碰
+        const sig = items.map(it => `${it.code}|${it.active ? 1 : 0}|${it.name}|${it.preview}|${it.time}`).join('\u00a7');
+        if (listEl.dataset.sig === sig && listEl.querySelector('.mrv-item')) return;
+        listEl.dataset.sig = sig;
+
+        // 1) 删掉不该出现的节点（旧格式的空态/加载态残留一并清掉）
+        const wanted = new Set(items.map(it => it.code));
+        Array.from(listEl.children).forEach(el => {
+            if (!el.classList || !el.classList.contains('mrv-item') || !wanted.has(el.dataset.code)) el.remove();
+        });
+        // 2) 按目标顺序就地复用 / 补建
+        const liveMap = new Map();
+        Array.from(listEl.children).forEach(el => { if (el.dataset && el.dataset.code) liveMap.set(el.dataset.code, el); });
+        let orderDirty = false;
+        items.forEach((it, idx) => {
+            let el = liveMap.get(it.code);
+            if (!el) {
+                el = document.createElement('div');
+                el.className = 'mrv-item';
+                el.dataset.code = it.code;
+                el.addEventListener('click', () => { if (typeof window.mrvEnter === 'function') window.mrvEnter(it.code); });
+                el.innerHTML = '<span class="mrv-badge"></span>'
+                    + '<span class="mrv-item-text"><b></b><small></small></span>'
+                    + '<span class="mrv-item-time"></span>';
+                liveMap.set(it.code, el);
+            }
+            const badge = el.querySelector('.mrv-badge');
+            if (badge) {
+                const initial = String(it.name || '?').slice(0, 1).toUpperCase();
+                if (badge.textContent !== initial) badge.textContent = initial;
+                const bg = hashGradient(it.code);
+                if (badge.style.background !== bg) badge.style.background = bg;
+            }
+            const bEl = el.querySelector('.mrv-item-text b');
+            const smallEl = el.querySelector('.mrv-item-text small');
+            const timeEl = el.querySelector('.mrv-item-time');
+            if (bEl && bEl.textContent !== it.name) bEl.textContent = it.name;
+            if (smallEl && smallEl.textContent !== it.preview) smallEl.textContent = it.preview;
+            if (timeEl) {
+                if (timeEl.textContent !== it.time) timeEl.textContent = it.time;
+                timeEl.style.display = it.time ? '' : 'none';
+            }
+            el.classList.toggle('active', it.active);
+            // 3) 位置不对才移动。新节点直接插入（不影响别的节点 hover）；
+            //    移动已在 DOM 的节点会 detach→reattach，悬停期间冻结，离开后统一补。
+            const ref = listEl.children[idx] || null;
+            if (el !== ref) {
+                if (!el.isConnected) {
+                    listEl.insertBefore(el, ref);
+                } else {
+                    let hovered = false;
+                    try { hovered = listEl.matches(':hover'); } catch (e) { hovered = false; }
+                    if (hovered) {
+                        orderDirty = true;
+                        if (!listEl.dataset.hoverFrozen) {
+                            listEl.dataset.hoverFrozen = '1';
+                            listEl.addEventListener('mouseleave', () => {
+                                delete listEl.dataset.hoverFrozen;
+                                // 用最新数据重排：renderMobileRoomList 自己拿数据，闭包参数可能已过期
+                                if (typeof renderMobileRoomList === 'function') renderMobileRoomList();
+                            }, { once: true });
+                        }
+                        return;
+                    }
+                    listEl.insertBefore(el, ref);
+                }
+            }
+        });
+        if (orderDirty) listEl.dataset.sig = '';   // 顺序没摆正，签名作废，离开后强制重排
         listEl.dataset.ready = '1';
     }
 

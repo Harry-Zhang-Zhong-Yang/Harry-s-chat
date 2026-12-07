@@ -1,4 +1,4 @@
-const CACHE_NAME = 'harrys-chat-v134';
+const CACHE_NAME = 'harrys-chat-v135';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
