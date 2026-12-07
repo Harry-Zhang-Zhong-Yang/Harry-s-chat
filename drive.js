@@ -303,6 +303,12 @@
   window.driveOpenItem = function (id) {
     var f = findFile(id);
     if (!f) return;
+    // 微信聊天存档（.json/.gz）：点它直接跳「消息存档」查看，不下载
+    if (/\.(json|gz)$/i.test(f.file_name)) {
+      if (typeof window.driveSwitchTab === 'function') window.driveSwitchTab('chats');
+      if (typeof window.arcSelectSource === 'function') window.arcSelectSource(f.object_path);
+      return;
+    }
     var k = kindOf(f.file_name, f.mime_type);
     if (k.k === 'image' || k.k === 'audio' || k.k === 'video') window.drivePreview(id);
     else window.driveDownload(id);
