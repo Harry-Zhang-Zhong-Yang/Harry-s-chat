@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.61";
+    const CHAT_APP_VERSION = "3.7.62";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -491,6 +491,126 @@
             return null;
         }
     }
+
+    /* ============================================================
+     * 3.7.61 统一贴底控制器（解决"切房/发消息后没跳到最底部"）
+     * ------------------------------------------------------------
+     * 病根（三条，都在这里收口）：
+     *  1) 置底时机太早：chatBox.scrollTop = scrollHeight 执行时，
+     *     消息气泡里的 <img> 还没加载完 → 图片撑高后 scrollHeight 变大，
+     *     视口相对上移 → 用户看到"没到底"。
+     *  2) 只置底一次：appendMessageToUI 是逐条异步追加的，
+     *     后追加的消息把高度撑高，没人再置一次底。
+     *  3) 用户主动上滑时被强行拉回：正在翻历史消息，却因为新消息进来
+     *     被拽到底部。
+     *
+     * 做法：粘底状态机 + 图片加载补偿 + 观察器兜底。
+     *   stickToBottom()  声明"接下来要贴底"，连续几帧 + 一段时间内保持贴底。
+     *   releaseStick()    用户主动上滑 → 解除贴底，不再被拉回。
+     *   onContentGrow()  内容变高时，若仍处于贴底状态则补偿 scrollTop。
+     * 定义放在这里（靠近文件顶部），避免被后面的函数引用时踩 TDZ。
+     * ============================================================ */
+    const ScrollCtl = (() => {
+        const BOTTOM_EPS = 80;          // 距底多少像素内算"贴着底"
+        let stick = false;              // 是否强制贴底
+        let stickUntil = 0;             // 贴底截止时间戳
+        let userScrolledUp = false;     // 用户主动上滑标记
+        let releaseTimer = null;
+        let ro = null;                  // ResizeObserver（观察内容高度变化）
+        let lastHeight = 0;
+
+        function box() { return document.getElementById('chat-box'); }
+
+        function isNearBottom(el) {
+            if (!el) return true;
+            return (el.scrollHeight - el.scrollTop - el.clientHeight) <= BOTTOM_EPS;
+        }
+
+        /** 贴底：在接下来的若干帧内保持底部位置 */
+        function stickToBottom(duration) {
+            if (!duration) duration = 1200;
+            stick = true;
+            userScrolledUp = false;
+            stickUntil = Date.now() + duration;
+            const el = box();
+            if (!el) return;
+            // 立即 + 双 rAF（等布局完成）+ 延时兜底
+            el.scrollTop = el.scrollHeight;
+            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
+            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
+            clearTimeout(releaseTimer);
+            releaseTimer = setTimeout(() => {
+                // 贴底窗口到期：若用户没自己上滑，仍然保持底部
+                if (stick && isNearBottom(el)) stick = false;
+                else if (!userScrolledUp) stick = false;
+            }, duration);
+        }
+
+        /** 解除贴底（用户主动往上翻历史） */
+        function releaseStick() {
+            stick = false;
+            userScrolledUp = true;
+        }
+
+        /** 内容变高：贴底状态下补偿 scrollTop，保持视觉位置不跳 */
+        function onContentGrow() {
+            const el = box();
+            if (!el) return;
+            if (stick || (Date.now() < stickUntil && !userScrolledUp)) {
+                el.scrollTop = el.scrollHeight;
+            }
+        }
+
+        /** 元素高度变化观察：图片加载完成撑高气泡时自动贴底 */
+        function observe() {
+            const el = box();
+            if (!el) return;
+            if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; }
+            if (typeof ResizeObserver === 'undefined') return;
+            ro = new ResizeObserver(() => {
+                const h = el.scrollHeight;
+                const grew = h - lastHeight;
+                lastHeight = h;
+                if (grew > 0) onContentGrow();
+            });
+            ro.observe(el);
+        }
+
+        /** 绑定滚动监听：用户主动上滑 → 解除贴底 */
+        function bindScroll() {
+            const el = box();
+            if (!el || el.dataset.scrollBound === '1') return;
+            el.dataset.scrollBound = '1';
+            let lastTop = el.scrollTop;
+            el.addEventListener('scroll', () => {
+                const top = el.scrollTop;
+                const delta = top - lastTop;
+                lastTop = top;
+                // 向上滑 → 解除贴底；向下滑且已到底 → 恢复贴底
+                if (delta < -4) {
+                    releaseStick();
+                } else if (isNearBottom(el)) {
+                    stick = false;
+                    userScrolledUp = false;
+                }
+            }, { passive: true });
+            observe();
+        }
+
+        /** 图片加载完成后贴底（消息气泡里的图是异步的） */
+        function markMediaLoaded(el) {
+            const b = box();
+            if (!b) return;
+            const wasBottom = stick || isNearBottom(b);
+            if (!wasBottom) return;
+            requestAnimationFrame(() => { if (stick || isNearBottom(b)) b.scrollTop = b.scrollHeight; });
+        }
+
+        return { stickToBottom, releaseStick, onContentGrow, bindScroll, markMediaLoaded, isNearBottom };
+    })();
+
+    // 切房/进房时统一走它置底（替代散落各处的 scrollTop = scrollHeight）
+    window.stickChatToBottom = function (duration) { ScrollCtl.stickToBottom(duration); };
 
     /* 侧栏/手机列表的"最新一条"：
      * 私信房 dm_ 的 messages 对匿名读全封（RLS），直连永远返回 0 条，
@@ -4364,6 +4484,11 @@
         if (!url) { markMediaFailed(el); return; }
         if (el.tagName === 'IMG') {
             el.src = url;
+            // 3.7.61：换成签名地址等于图片重新加载（旧的 403）→ 高度变化 → 视口相对上移。
+            // 贴底状态下补一次滚动，否则用户看到"没跳到最底部"。
+            if (typeof ScrollCtl !== 'undefined' && ScrollCtl.markMediaLoaded) {
+                el.addEventListener('load', function () { ScrollCtl.markMediaLoaded(el); }, { once: true });
+            }
             // 403/失效兜底：15 分钟 TTL，页面开久了签名会过期。
             // 只重签一次 —— 不限次数的话，一个坏对象会让它无限重试打接口。
             if (!el.dataset.mediaRetryBound) {
@@ -5522,7 +5647,7 @@
         // 插入 DOM 之后在这里统一换成签名 URL —— 只处理这一条消息，不扫全表。
         wireMediaUrls(wrapper);
 
-        if (shouldShowTime) {
+        if (shouldShowTime && adjacentTime) {
             const divider = document.createElement('div');
             divider.className = 'message-time-divider';
             divider.innerText = insertAtTop ? formatMessageTime(new Date(adjacentTime)) : formatMessageTime(messageDate);
@@ -5781,107 +5906,6 @@
      *   releaseStick()    用户主动上滑 → 解除贴底，不再被拉回。
      *   onContentGrow()  内容变高时，若仍处于贴底状态则补偿 scrollTop。
      * ============================================================ */
-    const ScrollCtl = (() => {
-        const BOTTOM_EPS = 80;          // 距底多少像素内算"贴着底"
-        let stick = false;              // 是否强制贴底
-        let stickUntil = 0;             // 贴底截止时间戳
-        let userScrolledUp = false;     // 用户主动上滑标记
-        let releaseTimer = null;
-        let ro = null;                  // ResizeObserver（观察内容高度变化）
-        let lastHeight = 0;
-
-        function box() { return document.getElementById('chat-box'); }
-
-        function isNearBottom(el) {
-            if (!el) return true;
-            return (el.scrollHeight - el.scrollTop - el.clientHeight) <= BOTTOM_EPS;
-        }
-
-        /** 贴底：在接下来的若干帧内保持底部位置 */
-        function stickToBottom(duration = 1200) {
-            stick = true;
-            userScrolledUp = false;
-            stickUntil = Date.now() + duration;
-            const el = box();
-            if (!el) return;
-            // 立即 + 双 rAF（等布局完成）+ 延时兜底
-            el.scrollTop = el.scrollHeight;
-            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
-            requestAnimationFrame(() => { if (stick) el.scrollTop = el.scrollHeight; });
-            clearTimeout(releaseTimer);
-            releaseTimer = setTimeout(() => {
-                // 贴底窗口到期：若用户没自己上滑，仍然保持底部
-                if (stick && isNearBottom(el)) stick = false;
-                else if (!userScrolledUp) stick = false;
-            }, duration);
-        }
-
-        /** 解除贴底（用户主动往上翻历史） */
-        function releaseStick() {
-            stick = false;
-            userScrolledUp = true;
-        }
-
-        /** 内容变高：贴底状态下补偿 scrollTop，保持视觉位置不跳 */
-        function onContentGrow() {
-            const el = box();
-            if (!el) return;
-            if (stick || (Date.now() < stickUntil && !userScrolledUp)) {
-                el.scrollTop = el.scrollHeight;
-            }
-        }
-
-        /** 元素高度变化观察：图片加载完成撑高气泡时自动贴底 */
-        function observe() {
-            const el = box();
-            if (!el) return;
-            if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; }
-            if (typeof ResizeObserver === 'undefined') return;
-            ro = new ResizeObserver(() => {
-                const h = el.scrollHeight;
-                const grew = h - lastHeight;
-                lastHeight = h;
-                if (grew > 0) onContentGrow();
-            });
-            ro.observe(el);
-        }
-
-        /** 绑定滚动监听：用户主动上滑 → 解除贴底 */
-        function bindScroll() {
-            const el = box();
-            if (!el || el.dataset.scrollBound === '1') return;
-            el.dataset.scrollBound = '1';
-            let lastTop = el.scrollTop;
-            el.addEventListener('scroll', () => {
-                const top = el.scrollTop;
-                const delta = top - lastTop;
-                lastTop = top;
-                // 向上滑 → 解除贴底；向下滑且已到底 → 恢复贴底
-                if (delta < -4) {
-                    releaseStick();
-                } else if (isNearBottom(el)) {
-                    stick = false;
-                    userScrolledUp = false;
-                }
-            }, { passive: true });
-            observe();
-        }
-
-        /** 图片加载完成后贴底（消息气泡里的图是异步的） */
-        function markMediaLoaded(el) {
-            const b = box();
-            if (!b) return;
-            const wasBottom = stick || isNearBottom(b);
-            if (!wasBottom) return;
-            requestAnimationFrame(() => { if (stick || isNearBottom(b)) b.scrollTop = b.scrollHeight; });
-        }
-
-        return { stickToBottom, releaseStick, onContentGrow, bindScroll, markMediaLoaded, isNearBottom };
-    })();
-
-    // 切房/进房时统一走它置底（替代散落各处的 scrollTop = scrollHeight）
-    window.stickChatToBottom = function (duration) { ScrollCtl.stickToBottom(duration); };
-
     function handleLongPress(element) {
         // Deprecated: long press now shows context menu. Keep for compatibility.
         const rect = element.getBoundingClientRect();
