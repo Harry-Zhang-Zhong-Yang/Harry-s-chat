@@ -1,4 +1,4 @@
-    const CHAT_APP_VERSION = "3.7.57";
+    const CHAT_APP_VERSION = "3.7.58";
     // ===== Supabase API 入口配置 =====
     // 默认直连官方地址（海外节点，国内部分网络不可达）。
     // 部署国内反代后，把下面这行改成反代地址即可让国内用户无 VPN 使用，例如：
@@ -482,11 +482,11 @@
             const fmt = new Intl.DateTimeFormat('en-US', {
                 timeZone: 'Asia/Shanghai', hourCycle: 'h23',
                 year: 'numeric', month: '2-digit', day: '2-digit',
-                hour: '2-digit', minute: '2-digit'
+                hour: '2-digit', minute: '2-digit', second: '2-digit'
             });
             const o = {};
             fmt.formatToParts(d).forEach(p => { if (p.type !== 'literal') o[p.type] = p.value; });
-            return { y: +o.year, mo: +o.month, da: +o.day, h: +o.hour, mi: +o.minute };
+            return { y: +o.year, mo: +o.month, da: +o.day, h: +o.hour, mi: +o.minute, s: +o.second };
         } catch (e) {
             return null;
         }
@@ -6506,10 +6506,11 @@
     }
     function adminFmtTime(ts) {
         if (!ts) return '-';
-        const d = new Date(ts);
-        if (isNaN(d.getTime())) return adminEsc(ts);
-        const p = n => String(n).padStart(2, '0');
-        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+        // 固定北京时间（Asia/Shanghai）：不看设备时区
+        const p = bjParts(ts);
+        if (!p) return adminEsc(ts);
+        const pad = n => String(n).padStart(2, '0');
+        return `${p.y}-${pad(p.mo)}-${pad(p.da)} ${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}`;
     }
     function adminMediaTag(m) {
         if (!m) return '';

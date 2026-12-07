@@ -54,20 +54,34 @@
     if (data && data.wxid && String(senderId) === String(data.wxid)) return true;
     return false;
   }
+  /* 统一北京时间（Asia/Shanghai）：不看设备时区，避免非 +8 设备整体偏移 */
+  function bjP(sec) {
+    var d = new Date(Number(sec) * 1000);
+    if (isNaN(d.getTime())) return null;
+    try {
+      var fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Shanghai', hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+      var o = {};
+      fmt.formatToParts(d).forEach(function (p) { if (p.type !== 'literal') o[p.type] = p.value; });
+      return { y: +o.year, mo: +o.month, da: +o.day, h: +o.hour, mi: +o.minute };
+    } catch (e) { return null; }
+  }
   function fmtTime(sec) {
-    var d = new Date(Number(sec) * 1000); if (isNaN(d.getTime())) return '';
-    var now = new Date();
-    var same = d.toDateString() === now.toDateString();
-    var hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    return same ? hhmm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm;
+    var p = bjP(sec);
+    if (!p) return '';
+    return String(p.h).padStart(2, '0') + ':' + String(p.mi).padStart(2, '0');
   }
   function fmtDay(sec) {
-    var d = new Date(Number(sec) * 1000); if (isNaN(d.getTime())) return '';
-    var now = new Date();
-    if (d.toDateString() === now.toDateString()) return '今天';
-    var y = new Date(now.getTime() - 86400000);
-    if (d.toDateString() === y.toDateString()) return '昨天';
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    var p = bjP(sec);
+    if (!p) return '';
+    var nowP = bjP(Date.now() / 1000);
+    if (!nowP) return p.y + '-' + String(p.mo).padStart(2, '0') + '-' + String(p.da).padStart(2, '0');
+    if (p.y === nowP.y && p.mo === nowP.mo && p.da === nowP.da) return '今天';
+    var yP = bjP((Date.now() - 86400000) / 1000);
+    if (yP && p.y === yP.y && p.mo === yP.mo && p.da === yP.da) return '昨天';
+    return p.y + '-' + String(p.mo).padStart(2, '0') + '-' + String(p.da).padStart(2, '0');
   }
 
   /* 剥掉 content 里的 "wxid:\n" 前缀；处理系统消息模板、XML 卡片，提取可读文本 */
